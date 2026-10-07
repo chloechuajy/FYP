@@ -9,16 +9,6 @@ class InvalidPatternException implements Exception {
   String toString() => 'InvalidPatternException: $message';
 }
 
-const Map<String, ({int consumes, int produces})> _stitchArity = {
-  'ch': (consumes: 0, produces: 1),
-  'sl st': (consumes: 1, produces: 0),
-  'inc': (consumes: 1, produces: 2),
-  'dec': (consumes: 2, produces: 1),
-};
-
-({int consumes, int produces}) _arityFor(StitchType st) {
-  return _stitchArity[st.abbreviation] ?? (consumes: 1, produces: 1);
-}
 
 const double _baselineYardsPerStitch = 0.03;
 
@@ -44,13 +34,9 @@ List<RoundStitchCount> stitchCountsPerRound(CrochetPattern pattern) {
   int? previousProduced;
 
   for (final round in pattern.rounds) {
-    int consumed = 0;
-    int produced = 0;
-    for (final block in round.blocks) {
-      final arity = _arityFor(block.stitchType);
-      consumed += arity.consumes * block.repeatCount;
-      produced += arity.produces * block.repeatCount;
-    }
+    final c = round.counts;
+    final consumed = c.consumed;
+    final produced = c.produced;
 
     if (previousProduced != null && consumed > previousProduced) {
       throw InvalidPatternException(

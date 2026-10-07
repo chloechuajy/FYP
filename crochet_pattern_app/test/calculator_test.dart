@@ -7,14 +7,17 @@ import 'package:crochet_pattern_app/calculator/calculator.dart';
 
 const stSc = StitchType(
   id: 'sc', abbreviation: 'sc', name: 'Single Crochet',
+  consumes: 1, produces: 1,
   heightFactor: 1.0, yarnConsumptionFactor: 1.0,
 );
 const stInc = StitchType(
   id: 'inc', abbreviation: 'inc', name: 'Increase',
+  consumes: 1, produces: 2,
   heightFactor: 1.0, yarnConsumptionFactor: 1.9,
 );
 const stDec = StitchType(
   id: 'dec', abbreviation: 'dec', name: 'Decrease',
+  consumes: 2, produces: 1,
   heightFactor: 1.0, yarnConsumptionFactor: 1.6,
 );
 

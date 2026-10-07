@@ -7,6 +7,8 @@ const stSingle = StitchType(
   id: 'dummy-sc',
   abbreviation: 'sc',
   name: 'Single Crochet',
+  consumes: 1,
+  produces: 1,
   heightFactor: 1.0,
   yarnConsumptionFactor: 1.0,
 );
@@ -15,6 +17,8 @@ const stIncrease = StitchType(
   id: 'dummy-inc',
   abbreviation: 'inc',
   name: 'Increase (2 sc in same st)',
+  consumes: 1,
+  produces: 2,
   heightFactor: 1.0,
   yarnConsumptionFactor: 1.9,
 );
@@ -23,10 +27,11 @@ const stDecrease = StitchType(
   id: 'dummy-dec',
   abbreviation: 'dec',
   name: 'Decrease (sc2tog)',
+  consumes: 2,
+  produces: 1,
   heightFactor: 1.0,
   yarnConsumptionFactor: 1.6,
 );
-
 const List<StitchType> dummyStitchTypes = [stSingle, stIncrease, stDecrease];
 
 /// A classic amigurumi sphere opening sequence: 6, 12, 18 stitches.
