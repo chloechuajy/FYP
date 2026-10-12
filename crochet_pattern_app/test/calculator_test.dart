@@ -28,6 +28,11 @@ const stDc = StitchType(
   id: 'dc', abbreviation: 'dc', name: 'Double',
   consumes: 1, produces: 1,
 );
+const stHdc = StitchType(id: 'hdc', abbreviation: 'hdc', name: 'Half double', consumes: 1, produces: 1);
+const stTr = StitchType(id: 'tr', abbreviation: 'tr', name: 'Treble', consumes: 1, produces: 1);
+const stSlSt = StitchType(id: 'sl st', abbreviation: 'sl st', name: 'Slip stitch', consumes: 1, produces: 1);
+const stCh = StitchType(id: 'ch', abbreviation: 'ch', name: 'Chain', consumes: 0, produces: 1);
+
 /// Test-only stitch that makes nothing to work into (like a closing slip stitch).
 const stClose = StitchType(
   id: 'close', abbreviation: 'close', name: 'Closing stitch',
@@ -54,6 +59,50 @@ List<PatternRound> _twelveStitchStart() => [
       _round(1, [_b('a', stSc, 6, 0)]),
       _round(2, [_b('b', stInc, 6, 0)]),
     ];
+
+/// One round written as a single repeat group: (body) x times.
+PatternRound _g(int n, int times, List<(StitchType, int)> body) => PatternRound(
+      id: 'r$n',
+      roundNumber: n,
+      groups: {'g$n': RepeatGroup(id: 'g$n', repeatCount: times)},
+      blocks: [
+        for (var i = 0; i < body.length; i++)
+          StitchBlock(
+              id: 'r$n-$i', stitchType: body[i].$1, repeatCount: body[i].$2,
+              sequenceOrder: i, groupId: 'g$n'),
+      ],
+    );
+
+/// Crochet 3D's "Ball (L)" template (crochet3d.com yarn calculator):
+/// 14 rounds, 300 stitches.
+List<PatternRound> _ballL() => [
+      _g(1, 1, [(stSc, 6)]),
+      _g(2, 6, [(stInc, 1)]),
+      _g(3, 6, [(stSc, 1), (stInc, 1)]),
+      _g(4, 6, [(stSc, 2), (stInc, 1)]),
+      _g(5, 6, [(stSc, 3), (stInc, 1)]),
+      for (var n = 6; n <= 10; n++) _g(n, 1, [(stSc, 30)]),
+      _g(11, 6, [(stSc, 3), (stDec, 1)]),
+      _g(12, 6, [(stSc, 2), (stDec, 1)]),
+      _g(13, 6, [(stSc, 1), (stDec, 1)]),
+      _g(14, 6, [(stDec, 1)]),
+    ];
+
+/// Crochet 3D sphere calculator, 20 sts/10 cm preset (crochet3d.com):
+/// widest round 48, 23 rounds, 768 stitches.
+List<PatternRound> _sphere48() {
+  final r = <PatternRound>[_g(1, 1, [(stSc, 6)])];
+  for (var j = 2; j <= 8; j++) {
+    r.add(_g(j, 6, [if (j > 2) (stSc, j - 2), (stInc, 1)]));
+  }
+  for (var j = 9; j <= 16; j++) {
+    r.add(_g(j, 1, [(stSc, 48)]));
+  }
+  for (var k = 6; k >= 0; k--) {
+    r.add(_g(r.length + 1, 6, [if (k > 0) (stSc, k), (stDec, 1)]));
+  }
+  return r;
+}
 
 /// Expects stitchCountsPerRound to fail on exactly this rule.
 Matcher _failsRule(String rule) => throwsA(
@@ -84,6 +133,42 @@ void main() {
     test('round.stitchCount counts stitches made, not instructions', () {
       final round = _round(2, [_b('b', stInc, 6, 0)]);
       expect(round.stitchCount, 12);
+    });
+  });
+
+  group('spec conformance: stitch semantics table', () {
+    // Mirrors "Stitch type semantics" in the data model spec.
+    // sl st follows the 1 -> 1 convention; change here if you chose 1 -> 0.
+    final spec = <(StitchType, int, int)>[
+      (stSc, 1, 1), (stHdc, 1, 1), (stDc, 1, 1), (stTr, 1, 1), (stSlSt, 1, 1),
+      (stInc, 1, 2), (stDec, 2, 1), (stCh, 0, 1),
+    ];
+    for (final (st, consumes, produces) in spec) {
+      test('${st.abbreviation}: consumes $consumes, produces $produces', () {
+        final c = _round(2, [_b('x', st, 6, 0)]).counts;
+        expect(c.consumed, 6 * consumes);
+        expect(c.produced, 6 * produces);
+      });
+    }
+  });
+
+  group('reference patterns (counts published by Crochet 3D)', () {
+    test('Ball (L): 6-12-18-24-30 x6-24-18-12-6, 300 stitches', () {
+      final p = _patternWithRounds(_ballL());
+      expect(stitchCountsPerRound(p).map((c) => c.produced).toList(),
+          [6, 12, 18, 24, 30, 30, 30, 30, 30, 30, 24, 18, 12, 6]);
+      expect(totalStitchCount(p), 300);
+    });
+
+    test('sphere to 48: 23 rounds, 768 stitches, widest 48', () {
+      final counts = stitchCountsPerRound(_patternWithRounds(_sphere48()));
+      expect(counts.length, 23);
+      expect(counts.map((c) => c.produced).reduce(max), 48);
+      expect(counts.fold(0, (sum, c) => sum + c.produced), 768);
+    });
+
+    test('a sphere has no W2 warnings (evenly spaced shaping)', () {
+      expect(patternWarnings(_patternWithRounds(_sphere48())), isEmpty);
     });
   });
 
@@ -314,6 +399,24 @@ void main() {
       ]);
       expect(() => estimateYarn(p, cal), throwsA(isA<MissingCalibrationException>()));
     });
+
+    test('group repeats are counted: (sc, inc) x 6 adds 6 x (0.03 + 0.06)', () {
+      final p = _patternWithRounds([
+        ..._twelveStitchStart(),
+        _round(3, [_b('c', stSc, 1, 0, 'g'), _b('d', stInc, 1, 1, 'g')],
+            {'g': RepeatGroup(id: 'g', repeatCount: 6)}),
+      ]);
+      // rounds 1-2: 0.54 m; round 3: 6 x 0.09 = 0.54 m
+      expect(estimateYarn(p, cal).metres, closeTo(1.08, 1e-9));
+    });
+
+    test('placeholder values are flagged as unvalidated', () {
+      StitchCalibration? placeholder(StitchType st) =>
+          const StitchCalibration(stitchTypeId: 'x', yarnMean: 0.03, measured: false);
+      final y = estimateYarn(_patternWithRounds(_twelveStitchStart()), placeholder);
+      expect(y.usesPlaceholders, isTrue);
+      expect(y.minMetres, y.maxMetres); // no SD yet, so no range
+    });
   });
 
   group('estimateDimensions', () {
@@ -345,6 +448,25 @@ void main() {
       expect(d.heightCm, closeTo(1.0, 1e-9)); // mean of 5 and 15 mm
       expect(d.minHeightCm, closeTo(0.5, 1e-9));
       expect(d.maxHeightCm, closeTo(1.5, 1e-9));
+    });
+
+    test('measured sizes are not flagged', () {
+      final p = _patternWithRounds([_round(1, [_b('a', stSc, 12, 0)])]);
+      expect(estimateDimensions(p, cal).usesPlaceholders, isFalse);
+    });
+
+    test('placeholder sizes are flagged as unvalidated', () {
+      StitchCalibration? placeholder(StitchType st) => const StitchCalibration(
+          stitchTypeId: 'x', heightMean: 5, widthMean: 5, measured: false);
+      final p = _patternWithRounds([_round(1, [_b('a', stSc, 12, 0)])]);
+      expect(estimateDimensions(p, placeholder).usesPlaceholders, isTrue);
+    });
+
+    test('missing height/width throws MissingCalibrationException', () {
+      StitchCalibration? yarnOnly(StitchType st) =>
+          const StitchCalibration(stitchTypeId: 'x', yarnMean: 0.03, measured: false);
+      final p = _patternWithRounds([_round(1, [_b('a', stSc, 6, 0)])]);
+      expect(() => estimateDimensions(p, yarnOnly), throwsA(isA<MissingCalibrationException>()));
     });
   });
 }

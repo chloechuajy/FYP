@@ -174,7 +174,10 @@ class YarnEstimate {
   const YarnEstimate(this.metres, this.minMetres, this.maxMetres, this.usesPlaceholders);
 }
 
-/// Yarn = sum over blocks of (times worked x calibrated metres per stitch).
+/// Yarn formula (spec, "Derived rules"):
+///   Y = sum over rounds r, blocks b of  timesWorked(b) x y_b
+/// where timesWorked = block repeat x group repeat and y_b is the calibrated
+/// metres per stitch for b's stitch type at the pattern's yarn weight + hook.
 /// The range adds the SDs linearly: one person's tension error is systematic,
 /// so it doesn't cancel out across stitches.
 YarnEstimate estimateYarn(CrochetPattern pattern, CalibrationLookup cal) {
@@ -210,8 +213,9 @@ class DimensionEstimate {
   final double minHeightCm;
   final double maxHeightCm;
   final List<int> flatRounds; // radius jumped more than a stitch height: adds no height
-  const DimensionEstimate(
-      this.widthCm, this.heightCm, this.minHeightCm, this.maxHeightCm, this.flatRounds);
+  final bool usesPlaceholders; // true if any stitch size used is not yet measured
+  const DimensionEstimate(this.widthCm, this.heightCm, this.minHeightCm,
+      this.maxHeightCm, this.flatRounds, this.usesPlaceholders);
 }
 
 /// Stuffed, rotationally symmetric piece. Per round: circumference = sum of
@@ -223,6 +227,7 @@ DimensionEstimate estimateDimensions(CrochetPattern pattern, CalibrationLookup c
   var prevRadius = 0.0;
   var maxRadius = 0.0;
   var z = 0.0, zMin = 0.0, zMax = 0.0;
+  var placeholders = false;
   final flat = <int>[];
 
   for (final round in pattern.rounds) {
@@ -239,6 +244,7 @@ DimensionEstimate estimateDimensions(CrochetPattern pattern, CalibrationLookup c
       if (h == null || w == null) {
         throw MissingCalibrationException({b.stitchType.abbreviation});
       }
+      if (c != null && !c.measured) placeholders = true;
       final k = round.timesWorked(b) * b.stitchType.produces;
       if (k == 0) continue;
       widthSum += k * w;
@@ -262,7 +268,8 @@ DimensionEstimate estimateDimensions(CrochetPattern pattern, CalibrationLookup c
   }
 
   // mm -> cm
-  return DimensionEstimate(2 * maxRadius / 10, z / 10, zMin / 10, zMax / 10, flat);
+  return DimensionEstimate(
+      2 * maxRadius / 10, z / 10, zMin / 10, zMax / 10, flat, placeholders);
 }
 
 // ---------------------------------------------------------------- report

@@ -81,8 +81,30 @@ class _ResultsScreenState extends State<ResultsScreen> {
   Widget _note(String text) =>
       Text(text, style: const TextStyle(fontStyle: FontStyle.italic));
 
+  /// A small "UNVALIDATED" tag shown next to any estimate built on placeholders.
+  Widget _unvalidated(String what) => Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.orange.shade100,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: const Text('UNVALIDATED',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black87)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: _note('Uses placeholder $what, not yet measured.')),
+          ],
+        ),
+      );
+
   List<Widget> _reportWidgets(PatternReport r) {
     final title = Theme.of(context).textTheme.titleMedium;
+    final yarn = r.yarn;
+    final dims = r.dimensions;
     return [
       for (final w in r.warnings)
         Card(
@@ -99,26 +121,25 @@ class _ResultsScreenState extends State<ResultsScreen> {
             '(works into ${c.consumedFromPrevious})'),
       const SizedBox(height: 16),
       Text('Yarn estimate', style: title),
-      if (r.yarn != null) ...[
-        Text(r.yarn!.minMetres == r.yarn!.maxMetres
-            ? '${_m(r.yarn!.metres)} m'
-            : '${_m(r.yarn!.minMetres)}–${_m(r.yarn!.maxMetres)} m '
-                '(best estimate ${_m(r.yarn!.metres)} m)'),
-        if (r.yarn!.usesPlaceholders)
-          _note('Uses placeholder values that have not been measured yet.'),
+      if (yarn != null) ...[
+        Text(yarn.minMetres == yarn.maxMetres
+            ? '${_m(yarn.metres)} m'
+            : '${_m(yarn.minMetres)}–${_m(yarn.maxMetres)} m '
+                '(best estimate ${_m(yarn.metres)} m)'),
+        if (yarn.usesPlaceholders) _unvalidated('yarn-per-stitch values'),
       ] else
         _note(r.yarnNote ?? 'No estimate.'),
       const SizedBox(height: 16),
       Text('Size estimate (stuffed)', style: title),
-      if (r.dimensions != null) ...[
-        Text('${_cm(r.dimensions!.widthCm)} cm wide × '
-            '${_cm(r.dimensions!.heightCm)} cm tall'),
-        if (r.dimensions!.minHeightCm != r.dimensions!.maxHeightCm)
-          Text('Height range: ${_cm(r.dimensions!.minHeightCm)}–'
-              '${_cm(r.dimensions!.maxHeightCm)} cm (mixed stitch heights)'),
-        if (r.dimensions!.flatRounds.isNotEmpty)
-          _note('Rounds ${r.dimensions!.flatRounds.join(', ')} widen faster than they rise, '
+      if (dims != null) ...[
+        Text('${_cm(dims.widthCm)} cm wide × ${_cm(dims.heightCm)} cm tall'),
+        if (dims.minHeightCm != dims.maxHeightCm)
+          Text('Height range: ${_cm(dims.minHeightCm)}–'
+              '${_cm(dims.maxHeightCm)} cm (mixed stitch heights)'),
+        if (dims.flatRounds.isNotEmpty)
+          _note('Rounds ${dims.flatRounds.join(', ')} widen faster than they rise, '
               'so the model adds no height for them.'),
+        if (dims.usesPlaceholders) _unvalidated('stitch heights and widths'),
       ] else
         _note(r.dimensionsNote ?? 'No estimate.'),
     ];
