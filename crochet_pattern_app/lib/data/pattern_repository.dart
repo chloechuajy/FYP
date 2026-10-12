@@ -4,6 +4,7 @@
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/pattern_models.dart';
+import '../calculator/calculator.dart';
 
 class PatternRepository {
   final SupabaseClient _client = Supabase.instance.client;
@@ -119,5 +120,26 @@ class PatternRepository {
       yarnWeightCategory: patternRow['yarn_weight_category'] as String?,
       rounds: rounds,
     );
+  }
+
+    /// Calibration rows for the pattern's yarn weight and hook, looked up by
+  /// stitch abbreviation (so the built-in sample pattern works too).
+  Future<CalibrationLookup> loadCalibration(CrochetPattern pattern) async {
+    final yarn = pattern.yarnWeightCategory;
+    final hook = pattern.hookSizeMm;
+    if (yarn == null || hook == null) return (_) => null;
+
+    final rows = await _client
+        .from('stitch_calibration')
+        .select('*, stitch_types(abbreviation)')
+        .eq('yarn_weight_category', yarn)
+        .eq('hook_size_mm', hook);
+
+    final byAbbreviation = <String, StitchCalibration>{
+      for (final r in rows)
+        (r['stitch_types'] as Map<String, dynamic>)['abbreviation'] as String:
+            StitchCalibration.fromMap(r),
+    };
+    return (stitchType) => byAbbreviation[stitchType.abbreviation];
   }
 }

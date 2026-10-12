@@ -32,6 +32,7 @@ const stDecrease = StitchType(
   heightFactor: 1.0,
   yarnConsumptionFactor: 1.6,
 );
+
 const List<StitchType> dummyStitchTypes = [stSingle, stIncrease, stDecrease];
 
 /// A classic amigurumi sphere opening sequence: 6, 12, 18 stitches.
@@ -58,13 +59,15 @@ CrochetPattern buildDummyPattern() {
           StitchBlock(id: 'b2', stitchType: stIncrease, repeatCount: 6, sequenceOrder: 0),
         ],
       ),
+      // (sc, inc) x 6
       PatternRound(
         id: 'r3',
         roundNumber: 3,
         joinType: 'spiral',
+        groups: {'g1': RepeatGroup(id: 'g1', repeatCount: 6)},
         blocks: [
-          StitchBlock(id: 'b3', stitchType: stSingle, repeatCount: 1, sequenceOrder: 0),
-          StitchBlock(id: 'b4', stitchType: stIncrease, repeatCount: 1, sequenceOrder: 1),
+          StitchBlock(id: 'b3', stitchType: stSingle, repeatCount: 1, sequenceOrder: 0, groupId: 'g1'),
+          StitchBlock(id: 'b4', stitchType: stIncrease, repeatCount: 1, sequenceOrder: 1, groupId: 'g1'),
         ],
       ),
     ],

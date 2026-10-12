@@ -1,6 +1,12 @@
-// The materials calculator (Objective 3).
+// The materials calculator (Objective 3), data model spec revision 2.
+// Every rule and number comes from data: stitch types give consumes/produces,
+// stitch_calibration gives yarn, height and width per stitch.
+
+import 'dart:math';
 
 import '../models/pattern_models.dart';
+
+// ---------------------------------------------------------------- errors
 
 class InvalidPatternException implements Exception {
   final String message;
@@ -9,18 +15,18 @@ class InvalidPatternException implements Exception {
   String toString() => 'InvalidPatternException: $message';
 }
 
+/// Thrown when an estimate needs a calibration value that doesn't exist yet.
+class MissingCalibrationException implements Exception {
+  final Set<String> stitches;
+  MissingCalibrationException(this.stitches);
+  @override
+  String toString() => 'No calibration for: ${stitches.join(', ')}';
+}
 
-const double _baselineYardsPerStitch = 0.03;
+/// Finds the calibration row for a stitch type at the pattern's yarn and hook.
+typedef CalibrationLookup = StitchCalibration? Function(StitchType stitchType);
 
-const Map<String, double> _yarnWeightMultiplier = {
-  'lace': 0.35,
-  'fingering': 0.5,
-  'sport': 0.7,
-  'dk': 0.85,
-  'worsted': 1.0,
-  'bulky': 1.4,
-  'super_bulky': 1.9,
-};
+// ---------------------------------------------------------------- counts + validation
 
 class RoundStitchCount {
   final int roundNumber;
@@ -29,114 +35,275 @@ class RoundStitchCount {
   RoundStitchCount(this.roundNumber, this.consumedFromPrevious, this.produced);
 }
 
+/// Counts every round and enforces rules V1, V2, V4, V5 and V7.
+/// Round 1 (V3) works into the magic ring, so it has no consumption check.
 List<RoundStitchCount> stitchCountsPerRound(CrochetPattern pattern) {
   final results = <RoundStitchCount>[];
   int? previousProduced;
 
-  for (final round in pattern.rounds) {
-    final c = round.counts;
-    final consumed = c.consumed;
-    final produced = c.produced;
+  for (var i = 0; i < pattern.rounds.length; i++) {
+    final round = pattern.rounds[i];
+    final n = round.roundNumber;
 
-    if (previousProduced != null && consumed > previousProduced) {
+    if (n != i + 1) {
+      // V2
       throw InvalidPatternException(
-        'Round ${round.roundNumber} consumes $consumed stitches but the '
-        'previous round only produced $previousProduced. Check for an '
-        'over-aggressive decrease.',
-      );
+          'Round numbers must run 1, 2, 3… but position ${i + 1} holds round $n.');
+    }
+    if (round.blocks.isEmpty) {
+      // V1
+      throw InvalidPatternException('Round $n has no stitches.');
+    }
+    if (round.blocks.any((b) => b.repeatCount < 1) ||
+        round.groups.values.any((g) => g.repeatCount < 1)) {
+      // V1
+      throw InvalidPatternException('Round $n has a repeat count below 1.');
+    }
+    _checkGroups(round); // V7
+
+    final c = round.counts;
+    if (previousProduced != null && c.consumed != previousProduced) {
+      // V4
+      final which = c.consumed > previousProduced ? 'more' : 'fewer';
+      throw InvalidPatternException(
+          'Round $n works into ${c.consumed} stitches but round ${n - 1} made '
+          '$previousProduced ($which than available).');
+    }
+    if (c.produced < 1 && i < pattern.rounds.length - 1) {
+      // V5
+      throw InvalidPatternException(
+          'Round $n makes no stitches for round ${n + 1} to work into.');
     }
 
-    results.add(RoundStitchCount(round.roundNumber, consumed, produced));
-    previousProduced = produced;
+    results.add(RoundStitchCount(n, c.consumed, c.produced));
+    previousProduced = c.produced;
   }
-
   return results;
+}
+
+/// V7: a group's blocks sit next to each other, every group has blocks,
+/// and every block's group exists.
+void _checkGroups(PatternRound round) {
+  final n = round.roundNumber;
+  final finished = <String>{};
+  String? current;
+  for (final b in round.blocks) {
+    final gid = b.groupId;
+    if (gid != null && !round.groups.containsKey(gid)) {
+      throw InvalidPatternException('Round $n refers to a repeat group that does not exist.');
+    }
+    if (gid != current) {
+      if (current != null) finished.add(current);
+      if (gid != null && finished.contains(gid)) {
+        throw InvalidPatternException('Round $n: a repeat group is split by other stitches.');
+      }
+      current = gid;
+    }
+  }
+  for (final id in round.groups.keys) {
+    if (!round.blocks.any((b) => b.groupId == id)) {
+      throw InvalidPatternException('Round $n: a repeat group is empty.');
+    }
+  }
 }
 
 int totalStitchCount(CrochetPattern pattern) {
   return stitchCountsPerRound(pattern).fold(0, (sum, r) => sum + r.produced);
 }
 
-class YardageEstimate {
-  final double estimatedYards;
-  final double estimatedMeters;
-  final double estimatedSkeins;
-  YardageEstimate(this.estimatedYards, this.estimatedMeters, this.estimatedSkeins);
+// ---------------------------------------------------------------- warnings
+
+class PatternWarning {
+  final int roundNumber;
+  final String code;
+  final String message;
+  const PatternWarning(this.roundNumber, this.code, this.message);
 }
 
-YardageEstimate estimateYardage(CrochetPattern pattern, {double skeinYards = 200}) {
-  final multiplier = _yarnWeightMultiplier[pattern.yarnWeightCategory] ?? 1.0;
-  double totalYards = 0;
-
+/// W2: increases/decreases bunched together instead of evenly spaced.
+/// Advice only — never thrown.
+List<PatternWarning> patternWarnings(CrochetPattern pattern) {
+  final out = <PatternWarning>[];
   for (final round in pattern.rounds) {
-    for (final block in round.blocks) {
-      totalYards += block.repeatCount *
-          _baselineYardsPerStitch *
-          block.stitchType.yarnConsumptionFactor *
-          multiplier;
+    final seq = round.expandedSequence;
+    final shaping = <int>[
+      for (var i = 0; i < seq.length; i++)
+        if (seq[i].isShaping) i,
+    ];
+    if (shaping.length < 2) continue;
+
+    // Gaps wrap around: after the last shaping stitch comes the first one again.
+    final gaps = <int>[
+      for (var k = 0; k < shaping.length; k++)
+        (shaping[(k + 1) % shaping.length] - shaping[k] + seq.length) % seq.length,
+    ];
+    final widest = gaps.reduce(max);
+    final narrowest = gaps.reduce(min);
+    if (widest - narrowest > 1) {
+      out.add(PatternWarning(
+        round.roundNumber,
+        'W2',
+        'Round ${round.roundNumber}: shaping stitches are bunched '
+            '(gaps of $narrowest to $widest stitches); the piece may come out lopsided.',
+      ));
     }
   }
-
-  return YardageEstimate(
-    double.parse(totalYards.toStringAsFixed(1)),
-    double.parse((totalYards * 0.9144).toStringAsFixed(1)),
-    double.parse((totalYards / skeinYards).toStringAsFixed(2)),
-  );
+  return out;
 }
+
+// ---------------------------------------------------------------- yarn
+
+class YarnEstimate {
+  final double metres;
+  final double minMetres;
+  final double maxMetres;
+  final bool usesPlaceholders;
+  const YarnEstimate(this.metres, this.minMetres, this.maxMetres, this.usesPlaceholders);
+}
+
+/// Yarn = sum over blocks of (times worked x calibrated metres per stitch).
+/// The range adds the SDs linearly: one person's tension error is systematic,
+/// so it doesn't cancel out across stitches.
+YarnEstimate estimateYarn(CrochetPattern pattern, CalibrationLookup cal) {
+  stitchCountsPerRound(pattern); // validate first
+  var mean = 0.0;
+  var spread = 0.0;
+  var placeholders = false;
+  final missing = <String>{};
+
+  for (final round in pattern.rounds) {
+    for (final b in round.blocks) {
+      final c = cal(b.stitchType);
+      final perStitch = c?.yarnMean;
+      if (c == null || perStitch == null) {
+        missing.add(b.stitchType.abbreviation);
+        continue;
+      }
+      final n = round.timesWorked(b);
+      mean += n * perStitch;
+      spread += n * (c.yarnSd ?? 0.0);
+      if (!c.measured) placeholders = true;
+    }
+  }
+  if (missing.isNotEmpty) throw MissingCalibrationException(missing);
+  return YarnEstimate(mean, mean - spread, mean + spread, placeholders);
+}
+
+// ---------------------------------------------------------------- dimensions
 
 class DimensionEstimate {
-  final double? widthCm;
-  final double? heightCm;
-  final String? note;
-  DimensionEstimate({this.widthCm, this.heightCm, this.note});
+  final double widthCm;
+  final double heightCm;
+  final double minHeightCm;
+  final double maxHeightCm;
+  final List<int> flatRounds; // radius jumped more than a stitch height: adds no height
+  const DimensionEstimate(
+      this.widthCm, this.heightCm, this.minHeightCm, this.maxHeightCm, this.flatRounds);
 }
 
-DimensionEstimate estimateDimensions(
-  CrochetPattern pattern, {
-  double? gaugeStitchesPer10cm,
-  double? gaugeRowsPer10cm,
-}) {
-  if (gaugeStitchesPer10cm == null || gaugeRowsPer10cm == null) {
-    return DimensionEstimate(
-      note: 'Provide gauge (stitches/rows per 10cm) for a dimension estimate.',
-    );
+/// Stuffed, rotationally symmetric piece. Per round: circumference = sum of
+/// stitch widths, radius = circumference / 2π, and the round rises by
+/// sqrt(h² − Δr²). Mixed-height rounds give a min–max height range.
+/// Candidate model — to be evaluated against measured pieces.
+DimensionEstimate estimateDimensions(CrochetPattern pattern, CalibrationLookup cal) {
+  stitchCountsPerRound(pattern); // validate first
+  var prevRadius = 0.0;
+  var maxRadius = 0.0;
+  var z = 0.0, zMin = 0.0, zMax = 0.0;
+  final flat = <int>[];
+
+  for (final round in pattern.rounds) {
+    var widthSum = 0.0;
+    var heightSum = 0.0;
+    var made = 0;
+    var lowest = double.infinity;
+    var tallest = 0.0;
+
+    for (final b in round.blocks) {
+      final c = cal(b.stitchType);
+      final h = c?.heightMean;
+      final w = c?.widthMean;
+      if (h == null || w == null) {
+        throw MissingCalibrationException({b.stitchType.abbreviation});
+      }
+      final k = round.timesWorked(b) * b.stitchType.produces;
+      if (k == 0) continue;
+      widthSum += k * w;
+      heightSum += k * h;
+      lowest = min(lowest, h);
+      tallest = max(tallest, h);
+      made += k;
+    }
+    if (made == 0) continue;
+
+    final radius = widthSum / (2 * pi);
+    final dr = (radius - prevRadius).abs();
+    double rise(double h) => dr >= h ? 0.0 : sqrt(h * h - dr * dr);
+    if (dr >= tallest) flat.add(round.roundNumber);
+
+    z += rise(heightSum / made);
+    zMin += rise(lowest);
+    zMax += rise(tallest);
+    maxRadius = max(maxRadius, radius);
+    prevRadius = radius;
   }
 
-  final counts = stitchCountsPerRound(pattern);
-  if (counts.isEmpty) {
-    return DimensionEstimate(note: 'Pattern has no rounds yet.');
-  }
-
-  final maxProduced = counts.map((c) => c.produced).reduce((a, b) => a > b ? a : b);
-  final widthCm = (maxProduced / gaugeStitchesPer10cm) * 10;
-  final heightCm = (pattern.rounds.length / gaugeRowsPer10cm) * 10;
-
-  return DimensionEstimate(
-    widthCm: double.parse(widthCm.toStringAsFixed(1)),
-    heightCm: double.parse(heightCm.toStringAsFixed(1)),
-  );
+  // mm -> cm
+  return DimensionEstimate(2 * maxRadius / 10, z / 10, zMin / 10, zMax / 10, flat);
 }
+
+// ---------------------------------------------------------------- report
 
 class PatternReport {
   final int totalStitches;
   final List<RoundStitchCount> perRound;
-  final YardageEstimate yardage;
-  final DimensionEstimate dimensions;
-  PatternReport(this.totalStitches, this.perRound, this.yardage, this.dimensions);
+  final List<PatternWarning> warnings;
+  final YarnEstimate? yarn;
+  final String? yarnNote; // why there is no yarn estimate
+  final DimensionEstimate? dimensions;
+  final String? dimensionsNote; // why there is no dimension estimate
+
+  PatternReport({
+    required this.totalStitches,
+    required this.perRound,
+    required this.warnings,
+    this.yarn,
+    this.yarnNote,
+    this.dimensions,
+    this.dimensionsNote,
+  });
 }
 
-PatternReport buildReport(
-  CrochetPattern pattern, {
-  double? gaugeStitchesPer10cm,
-  double? gaugeRowsPer10cm,
-}) {
+/// Throws InvalidPatternException for a broken pattern. Missing calibration
+/// doesn't throw: it becomes a note, so counts still show.
+PatternReport buildReport(CrochetPattern pattern, CalibrationLookup cal) {
   final perRound = stitchCountsPerRound(pattern);
-  final total = perRound.fold(0, (sum, r) => sum + r.produced);
-  final yardage = estimateYardage(pattern);
-  final dimensions = estimateDimensions(
-    pattern,
-    gaugeStitchesPer10cm: gaugeStitchesPer10cm,
-    gaugeRowsPer10cm: gaugeRowsPer10cm,
+
+  YarnEstimate? yarn;
+  String? yarnNote;
+  try {
+    yarn = estimateYarn(pattern, cal);
+  } on MissingCalibrationException catch (e) {
+    yarnNote = 'No yarn calibration yet for ${e.stitches.join(', ')} '
+        'at this yarn weight and hook size.';
+  }
+
+  DimensionEstimate? dimensions;
+  String? dimensionsNote;
+  try {
+    dimensions = estimateDimensions(pattern, cal);
+  } on MissingCalibrationException catch (e) {
+    dimensionsNote = 'No height/width calibration yet for ${e.stitches.join(', ')} '
+        '(measured in the swatch experiment).';
+  }
+
+  return PatternReport(
+    totalStitches: perRound.fold(0, (sum, r) => sum + r.produced),
+    perRound: perRound,
+    warnings: patternWarnings(pattern),
+    yarn: yarn,
+    yarnNote: yarnNote,
+    dimensions: dimensions,
+    dimensionsNote: dimensionsNote,
   );
-  return PatternReport(total, perRound, yardage, dimensions);
 }

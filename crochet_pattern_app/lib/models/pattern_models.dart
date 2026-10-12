@@ -13,7 +13,7 @@ class StitchType {
   /// Stitches created for the next round to work into.
   final int produces;
 
-  // TEMPORARY: still used by the old yarn calculation. Removed in Step 5/9.
+  // TEMPORARY: old factors, no longer used by the calculator. Removed in Step 9.
   final double heightFactor;
   final double yarnConsumptionFactor;
 
@@ -151,7 +151,7 @@ class PatternRound {
   int get stitchCount => counts.produced;
 
   /// The round written out stitch by stitch, groups expanded.
-  /// Used by the uneven-spacing warning (W2) in Step 5.
+  /// Used by the uneven-spacing warning (W2).
   List<StitchType> get expandedSequence {
     final out = <StitchType>[];
     var i = 0;
