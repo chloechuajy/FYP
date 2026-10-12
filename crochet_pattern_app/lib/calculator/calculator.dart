@@ -8,11 +8,14 @@ import '../models/pattern_models.dart';
 
 // ---------------------------------------------------------------- errors
 
+/// A pattern that cannot be crocheted as written.
+/// [rule] is the validation rule that failed (V1-V7, see the data model spec).
 class InvalidPatternException implements Exception {
   final String message;
-  InvalidPatternException(this.message);
+  final String rule;
+  InvalidPatternException(this.message, {this.rule = ''});
   @override
-  String toString() => 'InvalidPatternException: $message';
+  String toString() => 'InvalidPatternException${rule.isEmpty ? '' : ' ($rule)'}: $message';
 }
 
 /// Thrown when an estimate needs a calibration value that doesn't exist yet.
@@ -35,8 +38,14 @@ class RoundStitchCount {
   RoundStitchCount(this.roundNumber, this.consumedFromPrevious, this.produced);
 }
 
-/// Counts every round and enforces rules V1, V2, V4, V5 and V7.
-/// Round 1 (V3) works into the magic ring, so it has no consumption check.
+/// Counts every round and enforces the validation rules:
+///   V1  every round has at least one block; every repeat count >= 1
+///   V2  round numbers run 1, 2, 3... with no gaps or duplicates
+///   V3  round 1 works into the magic ring, so it has no consumption check
+///   V4  round n works into exactly the stitches round n-1 made
+///   V5  every round before the last makes at least one stitch
+///   V7  a repeat group's blocks are consecutive; groups exist and are not empty
+/// (V6, declared count, is deferred until declared_count is in the model.)
 List<RoundStitchCount> stitchCountsPerRound(CrochetPattern pattern) {
   final results = <RoundStitchCount>[];
   int? previousProduced;
@@ -46,33 +55,35 @@ List<RoundStitchCount> stitchCountsPerRound(CrochetPattern pattern) {
     final n = round.roundNumber;
 
     if (n != i + 1) {
-      // V2
       throw InvalidPatternException(
-          'Round numbers must run 1, 2, 3… but position ${i + 1} holds round $n.');
+        'Round numbers must run 1, 2, 3… but position ${i + 1} holds round $n.',
+        rule: 'V2',
+      );
     }
     if (round.blocks.isEmpty) {
-      // V1
-      throw InvalidPatternException('Round $n has no stitches.');
+      throw InvalidPatternException('Round $n has no stitches.', rule: 'V1');
     }
     if (round.blocks.any((b) => b.repeatCount < 1) ||
         round.groups.values.any((g) => g.repeatCount < 1)) {
-      // V1
-      throw InvalidPatternException('Round $n has a repeat count below 1.');
+      throw InvalidPatternException('Round $n has a repeat count below 1.', rule: 'V1');
     }
-    _checkGroups(round); // V7
+    _checkGroups(round);
 
     final c = round.counts;
+    // V3: previousProduced is null for round 1, so the ring takes any count.
     if (previousProduced != null && c.consumed != previousProduced) {
-      // V4
       final which = c.consumed > previousProduced ? 'more' : 'fewer';
       throw InvalidPatternException(
-          'Round $n works into ${c.consumed} stitches but round ${n - 1} made '
-          '$previousProduced ($which than available).');
+        'Round $n works into ${c.consumed} stitches but round ${n - 1} made '
+        '$previousProduced ($which than available).',
+        rule: 'V4',
+      );
     }
     if (c.produced < 1 && i < pattern.rounds.length - 1) {
-      // V5
       throw InvalidPatternException(
-          'Round $n makes no stitches for round ${n + 1} to work into.');
+        'Round $n makes no stitches for round ${n + 1} to work into.',
+        rule: 'V5',
+      );
     }
 
     results.add(RoundStitchCount(n, c.consumed, c.produced));
@@ -90,19 +101,21 @@ void _checkGroups(PatternRound round) {
   for (final b in round.blocks) {
     final gid = b.groupId;
     if (gid != null && !round.groups.containsKey(gid)) {
-      throw InvalidPatternException('Round $n refers to a repeat group that does not exist.');
+      throw InvalidPatternException(
+          'Round $n refers to a repeat group that does not exist.', rule: 'V7');
     }
     if (gid != current) {
       if (current != null) finished.add(current);
       if (gid != null && finished.contains(gid)) {
-        throw InvalidPatternException('Round $n: a repeat group is split by other stitches.');
+        throw InvalidPatternException(
+            'Round $n: a repeat group is split by other stitches.', rule: 'V7');
       }
       current = gid;
     }
   }
   for (final id in round.groups.keys) {
     if (!round.blocks.any((b) => b.groupId == id)) {
-      throw InvalidPatternException('Round $n: a repeat group is empty.');
+      throw InvalidPatternException('Round $n: a repeat group is empty.', rule: 'V7');
     }
   }
 }

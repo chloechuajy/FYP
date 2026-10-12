@@ -1,5 +1,8 @@
 // Unit tests for the calculator (Section 4.4 testing strategy).
 // Run with: flutter test test/calculator_test.dart
+//
+// Validation tests are grouped by rule (V1-V7, see the data model spec);
+// each one checks that the right rule fails, not just that something throws.
 
 import 'dart:math';
 
@@ -12,21 +15,23 @@ import 'package:crochet_pattern_app/calculator/calculator.dart';
 const stSc = StitchType(
   id: 'sc', abbreviation: 'sc', name: 'Single Crochet',
   consumes: 1, produces: 1,
-  heightFactor: 1.0, yarnConsumptionFactor: 1.0,
 );
 const stInc = StitchType(
   id: 'inc', abbreviation: 'inc', name: 'Increase',
   consumes: 1, produces: 2,
-  heightFactor: 1.0, yarnConsumptionFactor: 1.9,
 );
 const stDec = StitchType(
   id: 'dec', abbreviation: 'dec', name: 'Decrease',
   consumes: 2, produces: 1,
-  heightFactor: 1.0, yarnConsumptionFactor: 1.6,
 );
 const stDc = StitchType(
   id: 'dc', abbreviation: 'dc', name: 'Double',
   consumes: 1, produces: 1,
+);
+/// Test-only stitch that makes nothing to work into (like a closing slip stitch).
+const stClose = StitchType(
+  id: 'close', abbreviation: 'close', name: 'Closing stitch',
+  consumes: 1, produces: 0,
 );
 
 // ---------------------------------------------------------------- helpers
@@ -50,95 +55,19 @@ List<PatternRound> _twelveStitchStart() => [
       _round(2, [_b('b', stInc, 6, 0)]),
     ];
 
+/// Expects stitchCountsPerRound to fail on exactly this rule.
+Matcher _failsRule(String rule) => throwsA(
+      isA<InvalidPatternException>().having((e) => e.rule, 'rule', rule),
+    );
+
 // ---------------------------------------------------------------- tests
 
 void main() {
-  group('stitchCountsPerRound', () {
-    test('empty pattern returns an empty list, no crash', () {
-      final pattern = _patternWithRounds([]);
-      expect(stitchCountsPerRound(pattern), isEmpty);
-      expect(totalStitchCount(pattern), 0);
-    });
-
-    test('single round with 6 sc produces 6 (first round)', () {
-      final pattern = _patternWithRounds([
-        PatternRound(id: 'r1', roundNumber: 1, blocks: [
-          StitchBlock(id: 'b1', stitchType: stSc, repeatCount: 6, sequenceOrder: 0),
-        ]),
-      ]);
-      final counts = stitchCountsPerRound(pattern);
-      expect(counts.length, 1);
-      expect(counts.first.produced, 6);
-      expect(counts.first.consumedFromPrevious, 6);
-    });
-
-    test('increase round correctly doubles stitch count', () {
-      final pattern = _patternWithRounds([
-        PatternRound(id: 'r1', roundNumber: 1, blocks: [
-          StitchBlock(id: 'b1', stitchType: stSc, repeatCount: 6, sequenceOrder: 0),
-        ]),
-        PatternRound(id: 'r2', roundNumber: 2, blocks: [
-          StitchBlock(id: 'b2', stitchType: stInc, repeatCount: 6, sequenceOrder: 0),
-        ]),
-      ]);
-      final counts = stitchCountsPerRound(pattern);
-      expect(counts[1].consumedFromPrevious, 6); // 6 inc consumes 6 from prior round
-      expect(counts[1].produced, 12); // 6 inc produces 12
-    });
-
-    test('a decrease that over-consumes the previous round throws', () {
-      final pattern = _patternWithRounds([
-        PatternRound(id: 'r1', roundNumber: 1, blocks: [
-          StitchBlock(id: 'b1', stitchType: stSc, repeatCount: 6, sequenceOrder: 0),
-        ]),
-        PatternRound(id: 'r2', roundNumber: 2, blocks: [
-          // 6 decreases would consume 12 stitches, but round 1 only produced 6.
-          StitchBlock(id: 'b2', stitchType: stDec, repeatCount: 6, sequenceOrder: 0),
-        ]),
-      ]);
-      expect(() => stitchCountsPerRound(pattern), throwsA(isA<InvalidPatternException>()));
-    });
-
-    test('large synthetic pattern (100+ rounds) does not throw or hang', () {
-      final rounds = List.generate(120, (i) => PatternRound(
-            id: 'r$i', roundNumber: i + 1, blocks: [
-              StitchBlock(id: 'b$i', stitchType: stSc, repeatCount: 12, sequenceOrder: 0),
-            ],
-          ));
-      final pattern = _patternWithRounds(rounds);
-      final counts = stitchCountsPerRound(pattern);
-      expect(counts.length, 120);
-      expect(totalStitchCount(pattern), 120 * 12);
-    });
-
-    test('round.stitchCount counts stitches made, not instructions', () {
-      final round = PatternRound(id: 'r2', roundNumber: 2, blocks: [
-        StitchBlock(id: 'b1', stitchType: stInc, repeatCount: 6, sequenceOrder: 0),
-      ]);
-      expect(round.stitchCount, 12);
-    });
-  });
-
-  group('validation', () {
-    test('under-consumption throws (V4)', () {
-      final p = _patternWithRounds([
-        _round(1, [_b('a', stSc, 6, 0)]),
-        _round(2, [_b('b', stSc, 4, 0)]),
-      ]);
-      expect(() => stitchCountsPerRound(p), throwsA(isA<InvalidPatternException>()));
-    });
-
-    test('round-number gap throws (V2)', () {
-      final p = _patternWithRounds([
-        _round(1, [_b('a', stSc, 6, 0)]),
-        _round(3, [_b('b', stSc, 6, 0)]),
-      ]);
-      expect(() => stitchCountsPerRound(p), throwsA(isA<InvalidPatternException>()));
-    });
-
-    test('empty round throws (V1)', () {
-      final p = _patternWithRounds([_round(1, [])]);
-      expect(() => stitchCountsPerRound(p), throwsA(isA<InvalidPatternException>()));
+  group('counting', () {
+    test('increase round doubles the stitch count', () {
+      final counts = stitchCountsPerRound(_patternWithRounds(_twelveStitchStart()));
+      expect(counts[1].consumedFromPrevious, 6);
+      expect(counts[1].produced, 12);
     });
 
     test('group (sc, inc) x 6 after 12 stitches makes 18', () {
@@ -152,14 +81,190 @@ void main() {
       expect(counts[2].produced, 18);
     });
 
-    test('a group split by another block throws (V7)', () {
+    test('round.stitchCount counts stitches made, not instructions', () {
+      final round = _round(2, [_b('b', stInc, 6, 0)]);
+      expect(round.stitchCount, 12);
+    });
+  });
+
+  group('V1 every round has stitches; repeat counts >= 1', () {
+    test('empty round', () {
+      expect(() => stitchCountsPerRound(_patternWithRounds([_round(1, [])])), _failsRule('V1'));
+    });
+
+    test('block repeat count of 0', () {
+      final p = _patternWithRounds([_round(1, [_b('a', stSc, 0, 0)])]);
+      expect(() => stitchCountsPerRound(p), _failsRule('V1'));
+    });
+
+    test('negative block repeat count', () {
+      final p = _patternWithRounds([_round(1, [_b('a', stSc, -3, 0)])]);
+      expect(() => stitchCountsPerRound(p), _failsRule('V1'));
+    });
+
+    test('group repeat count of 0', () {
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0, 'g')], {'g': RepeatGroup(id: 'g', repeatCount: 0)}),
+      ]);
+      expect(() => stitchCountsPerRound(p), _failsRule('V1'));
+    });
+  });
+
+  group('V2 round numbers run 1, 2, 3...', () {
+    test('gap (1, 3)', () {
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0)]),
+        _round(3, [_b('b', stSc, 6, 0)]),
+      ]);
+      expect(() => stitchCountsPerRound(p), _failsRule('V2'));
+    });
+
+    test('duplicate (1, 1)', () {
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0)]),
+        _round(1, [_b('b', stSc, 6, 0)]),
+      ]);
+      expect(() => stitchCountsPerRound(p), _failsRule('V2'));
+    });
+
+    test('does not start at 1', () {
+      final p = _patternWithRounds([_round(2, [_b('a', stSc, 6, 0)])]);
+      expect(() => stitchCountsPerRound(p), _failsRule('V2'));
+    });
+  });
+
+  group('V3 round 1 works into the magic ring', () {
+    test('any first-round count is accepted (6 and 8 sc)', () {
+      for (final n in [6, 8]) {
+        final counts = stitchCountsPerRound(_patternWithRounds([_round(1, [_b('a', stSc, n, 0)])]));
+        expect(counts.single.produced, n);
+      }
+    });
+  });
+
+  group('V4 each round works into exactly the stitches made before it', () {
+    test('impossible decrease: 4 dec needs 8 stitches, only 6 available', () {
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0)]),
+        _round(2, [_b('b', stDec, 4, 0)]),
+      ]);
+      expect(() => stitchCountsPerRound(p), _failsRule('V4'));
+    });
+
+    test('too many stitches worked (7 sc into 6)', () {
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0)]),
+        _round(2, [_b('b', stSc, 7, 0)]),
+      ]);
+      expect(() => stitchCountsPerRound(p), _failsRule('V4'));
+    });
+
+    test('too few stitches worked (4 sc into 6)', () {
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0)]),
+        _round(2, [_b('b', stSc, 4, 0)]),
+      ]);
+      expect(() => stitchCountsPerRound(p), _failsRule('V4'));
+    });
+
+    test('the error message names the round and both counts', () {
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0)]),
+        _round(2, [_b('b', stDec, 4, 0)]),
+      ]);
+      expect(
+        () => stitchCountsPerRound(p),
+        throwsA(isA<InvalidPatternException>().having(
+          (e) => e.message, 'message',
+          allOf(contains('Round 2'), contains('8'), contains('6')),
+        )),
+      );
+    });
+  });
+
+  group('V5 rounds before the last must make stitches', () {
+    test('a round making 0 stitches before another round', () {
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0)]),
+        _round(2, [_b('b', stClose, 6, 0)]),
+        _round(3, [_b('c', stSc, 1, 0)]),
+      ]);
+      expect(() => stitchCountsPerRound(p), _failsRule('V5'));
+    });
+
+    test('the last round may make 0 stitches (closing round)', () {
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0)]),
+        _round(2, [_b('b', stClose, 6, 0)]),
+      ]);
+      expect(stitchCountsPerRound(p).last.produced, 0);
+    });
+  });
+
+  group('V7 repeat groups', () {
+    test('a group split by another block', () {
       // (sc) x2, 2 sc, (sc) x2 -- totals 6, so only the split is wrong
       final p = _patternWithRounds([
         _round(1, [_b('a', stSc, 6, 0)]),
         _round(2, [_b('b', stSc, 1, 0, 'g'), _b('c', stSc, 2, 1), _b('d', stSc, 1, 2, 'g')],
             {'g': RepeatGroup(id: 'g', repeatCount: 2)}),
       ]);
-      expect(() => stitchCountsPerRound(p), throwsA(isA<InvalidPatternException>()));
+      expect(() => stitchCountsPerRound(p), _failsRule('V7'));
+    });
+
+    test('an empty group', () {
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0)], {'g': RepeatGroup(id: 'g', repeatCount: 2)}),
+      ]);
+      expect(() => stitchCountsPerRound(p), _failsRule('V7'));
+    });
+
+    test('a block pointing at a group that does not exist', () {
+      final p = _patternWithRounds([_round(1, [_b('a', stSc, 6, 0, 'missing')])]);
+      expect(() => stitchCountsPerRound(p), _failsRule('V7'));
+    });
+  });
+
+  group('edge cases', () {
+    test('empty pattern returns an empty list, no crash', () {
+      final p = _patternWithRounds([]);
+      expect(stitchCountsPerRound(p), isEmpty);
+      expect(totalStitchCount(p), 0);
+    });
+
+    test('single round', () {
+      final counts = stitchCountsPerRound(_patternWithRounds([_round(1, [_b('a', stSc, 6, 0)])]));
+      expect(counts.length, 1);
+      expect(counts.single.produced, 6);
+    });
+
+    test('100+ rounds (120 x 12 sc) does not throw or hang', () {
+      final p = _patternWithRounds([
+        for (var n = 1; n <= 120; n++) _round(n, [_b('b$n', stSc, 12, 0)]),
+      ]);
+      expect(stitchCountsPerRound(p).length, 120);
+      expect(totalStitchCount(p), 120 * 12);
+    });
+
+    test('reordered blocks give the same counts', () {
+      List<int> producedFor(List<StitchBlock> round3) => stitchCountsPerRound(
+            _patternWithRounds([..._twelveStitchStart(), _round(3, round3)]),
+          ).map((c) => c.produced).toList();
+
+      final scFirst = producedFor([_b('c', stSc, 6, 0), _b('d', stInc, 6, 1)]);
+      final incFirst = producedFor([_b('d', stInc, 6, 0), _b('c', stSc, 6, 1)]);
+      expect(incFirst, scFirst);
+      expect(scFirst.last, 18);
+    });
+
+    test('estimates validate first: an invalid pattern throws, not a number', () {
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0)]),
+        _round(2, [_b('b', stDec, 4, 0)]),
+      ]);
+      StitchCalibration? anything(StitchType st) =>
+          const StitchCalibration(stitchTypeId: 'x', yarnMean: 0.03, measured: true);
+      expect(() => estimateYarn(p, anything), _failsRule('V4'));
     });
   });
 
