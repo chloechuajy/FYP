@@ -2,6 +2,7 @@
 // for the pattern's yarn weight and hook size.
 
 import 'package:flutter/material.dart';
+
 import '../calculator/calculator.dart';
 import '../data/pattern_repository.dart';
 import '../models/pattern_models.dart';
@@ -57,8 +58,10 @@ class _ResultsScreenState extends State<ResultsScreen> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Text('${p.yarnWeightCategory ?? 'no yarn weight'}, '
-                    '${p.hookSizeMm?.toString() ?? '?'} mm hook'),
+                Text(
+                  '${p.yarnWeightCategory ?? 'no yarn weight'}, '
+                  '${p.hookSizeMm?.toString() ?? '?'} mm hook',
+                ),
                 if (_loadNote != null) _note(_loadNote!),
                 const SizedBox(height: 12),
                 if (_errorMessage != null)
@@ -68,7 +71,9 @@ class _ResultsScreenState extends State<ResultsScreen> {
                       padding: const EdgeInsets.all(12),
                       child: Text(
                         'Pattern error: $_errorMessage',
-                        style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onErrorContainer,
+                        ),
                       ),
                     ),
                   ),
@@ -83,23 +88,29 @@ class _ResultsScreenState extends State<ResultsScreen> {
 
   /// A small "UNVALIDATED" tag shown next to any estimate built on placeholders.
   Widget _unvalidated(String what) => Padding(
-        padding: const EdgeInsets.only(top: 4),
-        child: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: Colors.orange.shade100,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: const Text('UNVALIDATED',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black87)),
+    padding: const EdgeInsets.only(top: 4),
+    child: Row(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: Colors.orange.shade100,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: const Text(
+            'UNVALIDATED',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.bold,
+              color: Colors.black87,
             ),
-            const SizedBox(width: 8),
-            Expanded(child: _note('Uses placeholder $what, not yet measured.')),
-          ],
+          ),
         ),
-      );
+        const SizedBox(width: 8),
+        Expanded(child: _note('Uses placeholder $what, not yet measured.')),
+      ],
+    ),
+  );
 
   List<Widget> _reportWidgets(PatternReport r) {
     final title = Theme.of(context).textTheme.titleMedium;
@@ -111,21 +122,28 @@ class _ResultsScreenState extends State<ResultsScreen> {
           color: Colors.amber.shade100,
           child: Padding(
             padding: const EdgeInsets.all(12),
-            child: Text('⚠ ${w.message}', style: const TextStyle(color: Colors.black87)),
+            child: Text(
+              '⚠ ${w.message}',
+              style: const TextStyle(color: Colors.black87),
+            ),
           ),
         ),
       Text('Total stitches: ${r.totalStitches}', style: title),
       const Divider(),
       for (final c in r.perRound)
-        Text('Round ${c.roundNumber}: ${c.produced} sts '
-            '(works into ${c.consumedFromPrevious})'),
+        Text(
+          'Round ${c.roundNumber}: ${c.produced} sts '
+          '(works into ${c.consumedFromPrevious})',
+        ),
       const SizedBox(height: 16),
       Text('Yarn estimate', style: title),
       if (yarn != null) ...[
-        Text(yarn.minMetres == yarn.maxMetres
-            ? '${_m(yarn.metres)} m'
-            : '${_m(yarn.minMetres)}–${_m(yarn.maxMetres)} m '
-                '(best estimate ${_m(yarn.metres)} m)'),
+        Text(
+          yarn.minMetres == yarn.maxMetres
+              ? '${_m(yarn.metres)} m'
+              : '${_m(yarn.minMetres)}–${_m(yarn.maxMetres)} m '
+                    '(best estimate ${_m(yarn.metres)} m)',
+        ),
         if (yarn.usesPlaceholders) _unvalidated('yarn-per-stitch values'),
       ] else
         _note(r.yarnNote ?? 'No estimate.'),
@@ -134,11 +152,15 @@ class _ResultsScreenState extends State<ResultsScreen> {
       if (dims != null) ...[
         Text('${_cm(dims.widthCm)} cm wide × ${_cm(dims.heightCm)} cm tall'),
         if (dims.minHeightCm != dims.maxHeightCm)
-          Text('Height range: ${_cm(dims.minHeightCm)}–'
-              '${_cm(dims.maxHeightCm)} cm (mixed stitch heights)'),
+          Text(
+            'Height range: ${_cm(dims.minHeightCm)}–'
+            '${_cm(dims.maxHeightCm)} cm (mixed stitch heights)',
+          ),
         if (dims.flatRounds.isNotEmpty)
-          _note('Rounds ${dims.flatRounds.join(', ')} widen faster than they rise, '
-              'so the model adds no height for them.'),
+          _note(
+            'Rounds ${dims.flatRounds.join(', ')} widen faster than they rise, '
+            'so the model adds no height for them.',
+          ),
         if (dims.usesPlaceholders) _unvalidated('stitch heights and widths'),
       ] else
         _note(r.dimensionsNote ?? 'No estimate.'),

@@ -13,6 +13,40 @@ class AppColors {
   static const plainSoft = Color(0xFFE9EAE6); // plain stitches
 }
 
+/// The frogless palette (lily pond): from the brand board.
+class Pond {
+  static const darkGreen = Color(0xFF0A3323);
+  static const moss = Color(0xFF839958);
+  static const beige = Color(0xFFF7F4D5);
+  static const rose = Color(0xFFD3968C);
+  static const teal = Color(0xFF105666); // "midnight green", the yarn ball
+  static const paper = Color(
+    0xFFFAF8F2,
+  ); // off-white page behind the intro and sign-in
+}
+
+/// Font families bundled in assets/fonts.
+const bodyFont = 'Nunito';
+
+/// Keeps the last two words of [text] on the same line, so a heading or
+/// paragraph never ends with one word on its own (an "orphan").
+/// Also keeps "× 6" and the like attached to what comes before.
+String noOrphan(String text) {
+  final kept = text.replaceAll(' ×', '\u00A0×').replaceAll('× ', '×\u00A0');
+  final i = kept.lastIndexOf(' ');
+  return i < 0 ? kept : '${kept.substring(0, i)}\u00A0${kept.substring(i + 1)}';
+}
+
+/// Big screen headings: the body font, extra bold.
+const headingStyle = TextStyle(
+  fontFamily: bodyFont,
+  fontSize: 28,
+  height: 1.2,
+  fontWeight: FontWeight.w800,
+  letterSpacing: -0.4,
+  color: Pond.darkGreen,
+);
+
 ThemeData buildTheme() {
   final scheme = ColorScheme.fromSeed(
     seedColor: AppColors.moss,
@@ -21,6 +55,7 @@ ThemeData buildTheme() {
   );
   return ThemeData(
     useMaterial3: true,
+    fontFamily: bodyFont,
     colorScheme: scheme,
     scaffoldBackgroundColor: AppColors.linen,
     cardTheme: CardThemeData(
@@ -36,9 +71,16 @@ ThemeData buildTheme() {
 }
 
 /// Badge colours by what a stitch does to the count.
-({Color background, Color foreground}) stitchColors(int consumes, int produces) {
-  if (produces > consumes) return (background: AppColors.mossSoft, foreground: AppColors.moss);
-  if (produces < consumes) return (background: AppColors.lilacSoft, foreground: AppColors.lilac);
+({Color background, Color foreground}) stitchColors(
+  int consumes,
+  int produces,
+) {
+  if (produces > consumes) {
+    return (background: AppColors.mossSoft, foreground: AppColors.moss);
+  }
+  if (produces < consumes) {
+    return (background: AppColors.lilacSoft, foreground: AppColors.lilac);
+  }
   return (background: AppColors.plainSoft, foreground: AppColors.ink);
 }
 
@@ -62,7 +104,20 @@ String hookLabel(double? mm) {
 
 String shortDate(DateTime? d) {
   if (d == null) return '';
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
   final local = d.toLocal();
   return '${local.day} ${months[local.month - 1]}';
 }
@@ -72,11 +127,15 @@ class NoStretchScrollBehavior extends MaterialScrollBehavior {
   const NoStretchScrollBehavior();
 
   @override
-  Widget buildOverscrollIndicator(BuildContext context, Widget child, ScrollableDetails details) =>
-      child;
+  Widget buildOverscrollIndicator(
+    BuildContext context,
+    Widget child,
+    ScrollableDetails details,
+  ) => child;
 
   @override
-  ScrollPhysics getScrollPhysics(BuildContext context) => const ClampingScrollPhysics();
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      const ClampingScrollPhysics();
 }
 
 /// Everyday names for the keypad.

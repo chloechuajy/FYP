@@ -14,6 +14,9 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   cupertino_icons: ^1.0.8
   supabase_flutter: ^2.17.2
+  shared_preferences: ^2.5.6
+  flutter_svg: ^2.5.1
+  http: ^1.6.0
 
 dev_dependencies:
   flutter_test:
@@ -25,3 +28,26 @@ flutter:
   # The following line ensures that the Material Icons font is
   # included with your application.
   uses-material-design: true
+  assets:
+    - assets/images/
+
+  fonts:
+    - family: Kavoon
+      fonts:
+        - asset: assets/fonts/Kavoon-Regular.ttf
+    - family: BerkshireSwash
+      fonts:
+        - asset: assets/fonts/BerkshireSwash-Regular.ttf
+    - family: PixelGeorgia
+      fonts:
+        - asset: assets/fonts/PixelGeorgia-Bold.ttf
+          weight: 700
+    - family: Nunito
+      fonts:
+        - asset: assets/fonts/Nunito-Regular.ttf
+        - asset: assets/fonts/Nunito-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Nunito-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Nunito-ExtraBold.ttf
+          weight: 800

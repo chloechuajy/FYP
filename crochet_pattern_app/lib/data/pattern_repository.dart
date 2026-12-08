@@ -2,6 +2,7 @@
 // Saving writes a new copy, then removes the previous copy (best effort).
 
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../calculator/calculator.dart';
 import '../models/pattern_models.dart';
 
@@ -27,7 +28,7 @@ class PatternSummary {
 bool isSavedId(String id) => !id.startsWith('local-') && !id.startsWith('dummy-');
 
 class PatternRepository {
-  final SupabaseClient _client = Supabase.instance.client;
+  SupabaseClient get _client => Supabase.instance.client;
 
   Future<List<PatternSummary>> listPatterns() async {
     final userId = _client.auth.currentUser?.id;
@@ -79,11 +80,7 @@ class PatternRepository {
     for (final round in pattern.rounds) {
       final roundRow = await _client
           .from('rounds')
-          .insert({
-            'pattern_id': newId,
-            'round_number': round.roundNumber,
-            'join_type': round.joinType,
-          })
+          .insert({'pattern_id': newId, 'round_number': round.roundNumber, 'join_type': round.joinType})
           .select()
           .single();
       final roundId = roundRow['id'] as String;
@@ -131,7 +128,7 @@ class PatternRepository {
         .from('rounds')
         .select()
         .eq('pattern_id', patternId)
-        .order('round_number');
+        .order('round_number', ascending: true);
 
     final typeById = {for (final st in stitchTypes) st.id: st};
     final rounds = <PatternRound>[];
@@ -149,7 +146,7 @@ class PatternRepository {
           .from('stitch_blocks')
           .select()
           .eq('round_id', roundId)
-          .order('sequence_order');
+          .order('sequence_order', ascending: true);
 
       final blocks = <StitchBlock>[];
       for (final b in blockRows) {
@@ -157,22 +154,26 @@ class PatternRepository {
         if (type == null) {
           throw StateError('Unknown stitch type ${b['stitch_type_id']}.');
         }
-        blocks.add(StitchBlock(
-          id: b['id'] as String,
-          stitchType: type,
-          repeatCount: b['repeat_count'] as int,
-          sequenceOrder: b['sequence_order'] as int,
-          groupId: b['group_id'] as String?,
-        ));
+        blocks.add(
+          StitchBlock(
+            id: b['id'] as String,
+            stitchType: type,
+            repeatCount: b['repeat_count'] as int,
+            sequenceOrder: b['sequence_order'] as int,
+            groupId: b['group_id'] as String?,
+          ),
+        );
       }
 
-      rounds.add(PatternRound(
-        id: roundId,
-        roundNumber: roundMap['round_number'] as int,
-        joinType: roundMap['join_type'] as String?,
-        blocks: blocks,
-        groups: groups,
-      ));
+      rounds.add(
+        PatternRound(
+          id: roundId,
+          roundNumber: roundMap['round_number'] as int,
+          joinType: roundMap['join_type'] as String?,
+          blocks: blocks,
+          groups: groups,
+        ),
+      );
     }
 
     return CrochetPattern(
@@ -199,8 +200,7 @@ class PatternRepository {
 
     final byAbbreviation = <String, StitchCalibration>{
       for (final r in rows)
-        (r['stitch_types'] as Map<String, dynamic>)['abbreviation'] as String:
-            StitchCalibration.fromMap(r),
+        (r['stitch_types'] as Map<String, dynamic>)['abbreviation'] as String: StitchCalibration.fromMap(r),
     };
     return (stitchType) => byAbbreviation[stitchType.abbreviation];
   }

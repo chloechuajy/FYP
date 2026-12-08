@@ -13,85 +13,146 @@ import 'package:crochet_pattern_app/calculator/calculator.dart';
 // ---------------------------------------------------------------- test data
 
 const stSc = StitchType(
-  id: 'sc', abbreviation: 'sc', name: 'Single Crochet',
-  consumes: 1, produces: 1,
+  id: 'sc',
+  abbreviation: 'sc',
+  name: 'Single Crochet',
+  consumes: 1,
+  produces: 1,
 );
 const stInc = StitchType(
-  id: 'inc', abbreviation: 'inc', name: 'Increase',
-  consumes: 1, produces: 2,
+  id: 'inc',
+  abbreviation: 'inc',
+  name: 'Increase',
+  consumes: 1,
+  produces: 2,
 );
 const stDec = StitchType(
-  id: 'dec', abbreviation: 'dec', name: 'Decrease',
-  consumes: 2, produces: 1,
+  id: 'dec',
+  abbreviation: 'dec',
+  name: 'Decrease',
+  consumes: 2,
+  produces: 1,
 );
 const stDc = StitchType(
-  id: 'dc', abbreviation: 'dc', name: 'Double',
-  consumes: 1, produces: 1,
+  id: 'dc',
+  abbreviation: 'dc',
+  name: 'Double',
+  consumes: 1,
+  produces: 1,
 );
-const stHdc = StitchType(id: 'hdc', abbreviation: 'hdc', name: 'Half double', consumes: 1, produces: 1);
-const stTr = StitchType(id: 'tr', abbreviation: 'tr', name: 'Treble', consumes: 1, produces: 1);
-const stSlSt = StitchType(id: 'sl st', abbreviation: 'sl st', name: 'Slip stitch', consumes: 1, produces: 1);
-const stCh = StitchType(id: 'ch', abbreviation: 'ch', name: 'Chain', consumes: 0, produces: 1);
+const stHdc = StitchType(
+  id: 'hdc',
+  abbreviation: 'hdc',
+  name: 'Half double',
+  consumes: 1,
+  produces: 1,
+);
+const stTr = StitchType(
+  id: 'tr',
+  abbreviation: 'tr',
+  name: 'Treble',
+  consumes: 1,
+  produces: 1,
+);
+const stSlSt = StitchType(
+  id: 'sl st',
+  abbreviation: 'sl st',
+  name: 'Slip stitch',
+  consumes: 1,
+  produces: 1,
+);
+const stCh = StitchType(
+  id: 'ch',
+  abbreviation: 'ch',
+  name: 'Chain',
+  consumes: 0,
+  produces: 1,
+);
 
 /// Test-only stitch that makes nothing to work into (like a closing slip stitch).
 const stClose = StitchType(
-  id: 'close', abbreviation: 'close', name: 'Closing stitch',
-  consumes: 1, produces: 0,
+  id: 'close',
+  abbreviation: 'close',
+  name: 'Closing stitch',
+  consumes: 1,
+  produces: 0,
 );
 
 // ---------------------------------------------------------------- helpers
 
 CrochetPattern _patternWithRounds(List<PatternRound> rounds) {
   return CrochetPattern(
-    id: 'p1', name: 'Test Pattern',
-    yarnWeightCategory: 'worsted', rounds: rounds,
+    id: 'p1',
+    name: 'Test Pattern',
+    yarnWeightCategory: 'worsted',
+    rounds: rounds,
   );
 }
 
-PatternRound _round(int n, List<StitchBlock> blocks, [Map<String, RepeatGroup>? groups]) =>
-    PatternRound(id: 'r$n', roundNumber: n, blocks: blocks, groups: groups);
+PatternRound _round(
+  int n,
+  List<StitchBlock> blocks, [
+  Map<String, RepeatGroup>? groups,
+]) => PatternRound(id: 'r$n', roundNumber: n, blocks: blocks, groups: groups);
 
-StitchBlock _b(String id, StitchType st, int repeat, int order, [String? group]) =>
-    StitchBlock(id: id, stitchType: st, repeatCount: repeat, sequenceOrder: order, groupId: group);
+StitchBlock _b(
+  String id,
+  StitchType st,
+  int repeat,
+  int order, [
+  String? group,
+]) => StitchBlock(
+  id: id,
+  stitchType: st,
+  repeatCount: repeat,
+  sequenceOrder: order,
+  groupId: group,
+);
 
 /// R1: 6 sc, R2: 6 inc  -> 12 stitches ready for round 3.
 List<PatternRound> _twelveStitchStart() => [
-      _round(1, [_b('a', stSc, 6, 0)]),
-      _round(2, [_b('b', stInc, 6, 0)]),
-    ];
+  _round(1, [_b('a', stSc, 6, 0)]),
+  _round(2, [_b('b', stInc, 6, 0)]),
+];
 
 /// One round written as a single repeat group: (body) x times.
 PatternRound _g(int n, int times, List<(StitchType, int)> body) => PatternRound(
-      id: 'r$n',
-      roundNumber: n,
-      groups: {'g$n': RepeatGroup(id: 'g$n', repeatCount: times)},
-      blocks: [
-        for (var i = 0; i < body.length; i++)
-          StitchBlock(
-              id: 'r$n-$i', stitchType: body[i].$1, repeatCount: body[i].$2,
-              sequenceOrder: i, groupId: 'g$n'),
-      ],
-    );
+  id: 'r$n',
+  roundNumber: n,
+  groups: {'g$n': RepeatGroup(id: 'g$n', repeatCount: times)},
+  blocks: [
+    for (var i = 0; i < body.length; i++)
+      StitchBlock(
+        id: 'r$n-$i',
+        stitchType: body[i].$1,
+        repeatCount: body[i].$2,
+        sequenceOrder: i,
+        groupId: 'g$n',
+      ),
+  ],
+);
 
 /// Crochet 3D's "Ball (L)" template (crochet3d.com yarn calculator):
 /// 14 rounds, 300 stitches.
 List<PatternRound> _ballL() => [
-      _g(1, 1, [(stSc, 6)]),
-      _g(2, 6, [(stInc, 1)]),
-      _g(3, 6, [(stSc, 1), (stInc, 1)]),
-      _g(4, 6, [(stSc, 2), (stInc, 1)]),
-      _g(5, 6, [(stSc, 3), (stInc, 1)]),
-      for (var n = 6; n <= 10; n++) _g(n, 1, [(stSc, 30)]),
-      _g(11, 6, [(stSc, 3), (stDec, 1)]),
-      _g(12, 6, [(stSc, 2), (stDec, 1)]),
-      _g(13, 6, [(stSc, 1), (stDec, 1)]),
-      _g(14, 6, [(stDec, 1)]),
-    ];
+  _g(1, 1, [(stSc, 6)]),
+  _g(2, 6, [(stInc, 1)]),
+  _g(3, 6, [(stSc, 1), (stInc, 1)]),
+  _g(4, 6, [(stSc, 2), (stInc, 1)]),
+  _g(5, 6, [(stSc, 3), (stInc, 1)]),
+  for (var n = 6; n <= 10; n++) _g(n, 1, [(stSc, 30)]),
+  _g(11, 6, [(stSc, 3), (stDec, 1)]),
+  _g(12, 6, [(stSc, 2), (stDec, 1)]),
+  _g(13, 6, [(stSc, 1), (stDec, 1)]),
+  _g(14, 6, [(stDec, 1)]),
+];
 
 /// Crochet 3D sphere calculator, 20 sts/10 cm preset (crochet3d.com):
 /// widest round 48, 23 rounds, 768 stitches.
 List<PatternRound> _sphere48() {
-  final r = <PatternRound>[_g(1, 1, [(stSc, 6)])];
+  final r = <PatternRound>[
+    _g(1, 1, [(stSc, 6)]),
+  ];
   for (var j = 2; j <= 8; j++) {
     r.add(_g(j, 6, [if (j > 2) (stSc, j - 2), (stInc, 1)]));
   }
@@ -105,16 +166,17 @@ List<PatternRound> _sphere48() {
 }
 
 /// Expects stitchCountsPerRound to fail on exactly this rule.
-Matcher _failsRule(String rule) => throwsA(
-      isA<InvalidPatternException>().having((e) => e.rule, 'rule', rule),
-    );
+Matcher _failsRule(String rule) =>
+    throwsA(isA<InvalidPatternException>().having((e) => e.rule, 'rule', rule));
 
 // ---------------------------------------------------------------- tests
 
 void main() {
   group('counting', () {
     test('increase round doubles the stitch count', () {
-      final counts = stitchCountsPerRound(_patternWithRounds(_twelveStitchStart()));
+      final counts = stitchCountsPerRound(
+        _patternWithRounds(_twelveStitchStart()),
+      );
       expect(counts[1].consumedFromPrevious, 6);
       expect(counts[1].produced, 12);
     });
@@ -122,8 +184,11 @@ void main() {
     test('group (sc, inc) x 6 after 12 stitches makes 18', () {
       final p = _patternWithRounds([
         ..._twelveStitchStart(),
-        _round(3, [_b('c', stSc, 1, 0, 'g'), _b('d', stInc, 1, 1, 'g')],
-            {'g': RepeatGroup(id: 'g', repeatCount: 6)}),
+        _round(
+          3,
+          [_b('c', stSc, 1, 0, 'g'), _b('d', stInc, 1, 1, 'g')],
+          {'g': RepeatGroup(id: 'g', repeatCount: 6)},
+        ),
       ]);
       final counts = stitchCountsPerRound(p);
       expect(counts[2].consumedFromPrevious, 12);
@@ -140,8 +205,14 @@ void main() {
     // Mirrors "Stitch type semantics" in the data model spec.
     // sl st follows the 1 -> 1 convention; change here if you chose 1 -> 0.
     final spec = <(StitchType, int, int)>[
-      (stSc, 1, 1), (stHdc, 1, 1), (stDc, 1, 1), (stTr, 1, 1), (stSlSt, 1, 1),
-      (stInc, 1, 2), (stDec, 2, 1), (stCh, 0, 1),
+      (stSc, 1, 1),
+      (stHdc, 1, 1),
+      (stDc, 1, 1),
+      (stTr, 1, 1),
+      (stSlSt, 1, 1),
+      (stInc, 1, 2),
+      (stDec, 2, 1),
+      (stCh, 0, 1),
     ];
     for (final (st, consumes, produces) in spec) {
       test('${st.abbreviation}: consumes $consumes, produces $produces', () {
@@ -155,8 +226,22 @@ void main() {
   group('reference patterns (counts published by Crochet 3D)', () {
     test('Ball (L): 6-12-18-24-30 x6-24-18-12-6, 300 stitches', () {
       final p = _patternWithRounds(_ballL());
-      expect(stitchCountsPerRound(p).map((c) => c.produced).toList(),
-          [6, 12, 18, 24, 30, 30, 30, 30, 30, 30, 24, 18, 12, 6]);
+      expect(stitchCountsPerRound(p).map((c) => c.produced).toList(), [
+        6,
+        12,
+        18,
+        24,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        24,
+        18,
+        12,
+        6,
+      ]);
       expect(totalStitchCount(p), 300);
     });
 
@@ -174,22 +259,33 @@ void main() {
 
   group('V1 every round has stitches; repeat counts >= 1', () {
     test('empty round', () {
-      expect(() => stitchCountsPerRound(_patternWithRounds([_round(1, [])])), _failsRule('V1'));
+      expect(
+        () => stitchCountsPerRound(_patternWithRounds([_round(1, [])])),
+        _failsRule('V1'),
+      );
     });
 
     test('block repeat count of 0', () {
-      final p = _patternWithRounds([_round(1, [_b('a', stSc, 0, 0)])]);
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 0, 0)]),
+      ]);
       expect(() => stitchCountsPerRound(p), _failsRule('V1'));
     });
 
     test('negative block repeat count', () {
-      final p = _patternWithRounds([_round(1, [_b('a', stSc, -3, 0)])]);
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, -3, 0)]),
+      ]);
       expect(() => stitchCountsPerRound(p), _failsRule('V1'));
     });
 
     test('group repeat count of 0', () {
       final p = _patternWithRounds([
-        _round(1, [_b('a', stSc, 6, 0, 'g')], {'g': RepeatGroup(id: 'g', repeatCount: 0)}),
+        _round(
+          1,
+          [_b('a', stSc, 6, 0, 'g')],
+          {'g': RepeatGroup(id: 'g', repeatCount: 0)},
+        ),
       ]);
       expect(() => stitchCountsPerRound(p), _failsRule('V1'));
     });
@@ -213,7 +309,9 @@ void main() {
     });
 
     test('does not start at 1', () {
-      final p = _patternWithRounds([_round(2, [_b('a', stSc, 6, 0)])]);
+      final p = _patternWithRounds([
+        _round(2, [_b('a', stSc, 6, 0)]),
+      ]);
       expect(() => stitchCountsPerRound(p), _failsRule('V2'));
     });
   });
@@ -221,7 +319,11 @@ void main() {
   group('V3 round 1 works into the magic ring', () {
     test('any first-round count is accepted (6 and 8 sc)', () {
       for (final n in [6, 8]) {
-        final counts = stitchCountsPerRound(_patternWithRounds([_round(1, [_b('a', stSc, n, 0)])]));
+        final counts = stitchCountsPerRound(
+          _patternWithRounds([
+            _round(1, [_b('a', stSc, n, 0)]),
+          ]),
+        );
         expect(counts.single.produced, n);
       }
     });
@@ -259,10 +361,13 @@ void main() {
       ]);
       expect(
         () => stitchCountsPerRound(p),
-        throwsA(isA<InvalidPatternException>().having(
-          (e) => e.message, 'message',
-          allOf(contains('Round 2'), contains('8'), contains('6')),
-        )),
+        throwsA(
+          isA<InvalidPatternException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('Round 2'), contains('8'), contains('6')),
+          ),
+        ),
       );
     });
   });
@@ -291,21 +396,34 @@ void main() {
       // (sc) x2, 2 sc, (sc) x2 -- totals 6, so only the split is wrong
       final p = _patternWithRounds([
         _round(1, [_b('a', stSc, 6, 0)]),
-        _round(2, [_b('b', stSc, 1, 0, 'g'), _b('c', stSc, 2, 1), _b('d', stSc, 1, 2, 'g')],
-            {'g': RepeatGroup(id: 'g', repeatCount: 2)}),
+        _round(
+          2,
+          [
+            _b('b', stSc, 1, 0, 'g'),
+            _b('c', stSc, 2, 1),
+            _b('d', stSc, 1, 2, 'g'),
+          ],
+          {'g': RepeatGroup(id: 'g', repeatCount: 2)},
+        ),
       ]);
       expect(() => stitchCountsPerRound(p), _failsRule('V7'));
     });
 
     test('an empty group', () {
       final p = _patternWithRounds([
-        _round(1, [_b('a', stSc, 6, 0)], {'g': RepeatGroup(id: 'g', repeatCount: 2)}),
+        _round(
+          1,
+          [_b('a', stSc, 6, 0)],
+          {'g': RepeatGroup(id: 'g', repeatCount: 2)},
+        ),
       ]);
       expect(() => stitchCountsPerRound(p), _failsRule('V7'));
     });
 
     test('a block pointing at a group that does not exist', () {
-      final p = _patternWithRounds([_round(1, [_b('a', stSc, 6, 0, 'missing')])]);
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0, 'missing')]),
+      ]);
       expect(() => stitchCountsPerRound(p), _failsRule('V7'));
     });
   });
@@ -318,7 +436,11 @@ void main() {
     });
 
     test('single round', () {
-      final counts = stitchCountsPerRound(_patternWithRounds([_round(1, [_b('a', stSc, 6, 0)])]));
+      final counts = stitchCountsPerRound(
+        _patternWithRounds([
+          _round(1, [_b('a', stSc, 6, 0)]),
+        ]),
+      );
       expect(counts.length, 1);
       expect(counts.single.produced, 6);
     });
@@ -333,8 +455,8 @@ void main() {
 
     test('reordered blocks give the same counts', () {
       List<int> producedFor(List<StitchBlock> round3) => stitchCountsPerRound(
-            _patternWithRounds([..._twelveStitchStart(), _round(3, round3)]),
-          ).map((c) => c.produced).toList();
+        _patternWithRounds([..._twelveStitchStart(), _round(3, round3)]),
+      ).map((c) => c.produced).toList();
 
       final scFirst = producedFor([_b('c', stSc, 6, 0), _b('d', stInc, 6, 1)]);
       final incFirst = producedFor([_b('d', stInc, 6, 0), _b('c', stSc, 6, 1)]);
@@ -342,15 +464,21 @@ void main() {
       expect(scFirst.last, 18);
     });
 
-    test('estimates validate first: an invalid pattern throws, not a number', () {
-      final p = _patternWithRounds([
-        _round(1, [_b('a', stSc, 6, 0)]),
-        _round(2, [_b('b', stDec, 4, 0)]),
-      ]);
-      StitchCalibration? anything(StitchType st) =>
-          const StitchCalibration(stitchTypeId: 'x', yarnMean: 0.03, measured: true);
-      expect(() => estimateYarn(p, anything), _failsRule('V4'));
-    });
+    test(
+      'estimates validate first: an invalid pattern throws, not a number',
+      () {
+        final p = _patternWithRounds([
+          _round(1, [_b('a', stSc, 6, 0)]),
+          _round(2, [_b('b', stDec, 4, 0)]),
+        ]);
+        StitchCalibration? anything(StitchType st) => const StitchCalibration(
+          stitchTypeId: 'x',
+          yarnMean: 0.03,
+          measured: true,
+        );
+        expect(() => estimateYarn(p, anything), _failsRule('V4'));
+      },
+    );
   });
 
   group('warnings (W2)', () {
@@ -367,8 +495,11 @@ void main() {
     test('(sc, inc) x 6 is not flagged', () {
       final p = _patternWithRounds([
         ..._twelveStitchStart(),
-        _round(3, [_b('c', stSc, 1, 0, 'g'), _b('d', stInc, 1, 1, 'g')],
-            {'g': RepeatGroup(id: 'g', repeatCount: 6)}),
+        _round(
+          3,
+          [_b('c', stSc, 1, 0, 'g'), _b('d', stInc, 1, 1, 'g')],
+          {'g': RepeatGroup(id: 'g', repeatCount: 6)},
+        ),
       ]);
       expect(patternWarnings(p), isEmpty);
     });
@@ -376,12 +507,20 @@ void main() {
 
   group('estimateYarn', () {
     StitchCalibration? cal(StitchType st) => switch (st.abbreviation) {
-          'sc' => const StitchCalibration(
-              stitchTypeId: 'sc', yarnMean: 0.03, yarnSd: 0.003, measured: true),
-          'inc' => const StitchCalibration(
-              stitchTypeId: 'inc', yarnMean: 0.06, yarnSd: 0.006, measured: true),
-          _ => null,
-        };
+      'sc' => const StitchCalibration(
+        stitchTypeId: 'sc',
+        yarnMean: 0.03,
+        yarnSd: 0.003,
+        measured: true,
+      ),
+      'inc' => const StitchCalibration(
+        stitchTypeId: 'inc',
+        yarnMean: 0.06,
+        yarnSd: 0.006,
+        measured: true,
+      ),
+      _ => null,
+    };
 
     test('sums calibrated yarn and gives a range', () {
       final y = estimateYarn(_patternWithRounds(_twelveStitchStart()), cal);
@@ -397,23 +536,35 @@ void main() {
         _round(1, [_b('a', stSc, 6, 0)]),
         _round(2, [_b('b', stDc, 6, 0)]),
       ]);
-      expect(() => estimateYarn(p, cal), throwsA(isA<MissingCalibrationException>()));
+      expect(
+        () => estimateYarn(p, cal),
+        throwsA(isA<MissingCalibrationException>()),
+      );
     });
 
     test('group repeats are counted: (sc, inc) x 6 adds 6 x (0.03 + 0.06)', () {
       final p = _patternWithRounds([
         ..._twelveStitchStart(),
-        _round(3, [_b('c', stSc, 1, 0, 'g'), _b('d', stInc, 1, 1, 'g')],
-            {'g': RepeatGroup(id: 'g', repeatCount: 6)}),
+        _round(
+          3,
+          [_b('c', stSc, 1, 0, 'g'), _b('d', stInc, 1, 1, 'g')],
+          {'g': RepeatGroup(id: 'g', repeatCount: 6)},
+        ),
       ]);
       // rounds 1-2: 0.54 m; round 3: 6 x 0.09 = 0.54 m
       expect(estimateYarn(p, cal).metres, closeTo(1.08, 1e-9));
     });
 
     test('placeholder values are flagged as unvalidated', () {
-      StitchCalibration? placeholder(StitchType st) =>
-          const StitchCalibration(stitchTypeId: 'x', yarnMean: 0.03, measured: false);
-      final y = estimateYarn(_patternWithRounds(_twelveStitchStart()), placeholder);
+      StitchCalibration? placeholder(StitchType st) => const StitchCalibration(
+        stitchTypeId: 'x',
+        yarnMean: 0.03,
+        measured: false,
+      );
+      final y = estimateYarn(
+        _patternWithRounds(_twelveStitchStart()),
+        placeholder,
+      );
       expect(y.usesPlaceholders, isTrue);
       expect(y.minMetres, y.maxMetres); // no SD yet, so no range
     });
@@ -421,12 +572,20 @@ void main() {
 
   group('estimateDimensions', () {
     StitchCalibration? cal(StitchType st) => switch (st.abbreviation) {
-          'sc' => const StitchCalibration(
-              stitchTypeId: 'sc', heightMean: 5, widthMean: 5, measured: true),
-          'dc' => const StitchCalibration(
-              stitchTypeId: 'dc', heightMean: 15, widthMean: 5, measured: true),
-          _ => null,
-        };
+      'sc' => const StitchCalibration(
+        stitchTypeId: 'sc',
+        heightMean: 5,
+        widthMean: 5,
+        measured: true,
+      ),
+      'dc' => const StitchCalibration(
+        stitchTypeId: 'dc',
+        heightMean: 15,
+        widthMean: 5,
+        measured: true,
+      ),
+      _ => null,
+    };
 
     test('a straight tube rises one stitch height per round', () {
       final p = _patternWithRounds([
@@ -451,22 +610,38 @@ void main() {
     });
 
     test('measured sizes are not flagged', () {
-      final p = _patternWithRounds([_round(1, [_b('a', stSc, 12, 0)])]);
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 12, 0)]),
+      ]);
       expect(estimateDimensions(p, cal).usesPlaceholders, isFalse);
     });
 
     test('placeholder sizes are flagged as unvalidated', () {
       StitchCalibration? placeholder(StitchType st) => const StitchCalibration(
-          stitchTypeId: 'x', heightMean: 5, widthMean: 5, measured: false);
-      final p = _patternWithRounds([_round(1, [_b('a', stSc, 12, 0)])]);
+        stitchTypeId: 'x',
+        heightMean: 5,
+        widthMean: 5,
+        measured: false,
+      );
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 12, 0)]),
+      ]);
       expect(estimateDimensions(p, placeholder).usesPlaceholders, isTrue);
     });
 
     test('missing height/width throws MissingCalibrationException', () {
-      StitchCalibration? yarnOnly(StitchType st) =>
-          const StitchCalibration(stitchTypeId: 'x', yarnMean: 0.03, measured: false);
-      final p = _patternWithRounds([_round(1, [_b('a', stSc, 6, 0)])]);
-      expect(() => estimateDimensions(p, yarnOnly), throwsA(isA<MissingCalibrationException>()));
+      StitchCalibration? yarnOnly(StitchType st) => const StitchCalibration(
+        stitchTypeId: 'x',
+        yarnMean: 0.03,
+        measured: false,
+      );
+      final p = _patternWithRounds([
+        _round(1, [_b('a', stSc, 6, 0)]),
+      ]);
+      expect(
+        () => estimateDimensions(p, yarnOnly),
+        throwsA(isA<MissingCalibrationException>()),
+      );
     });
   });
 }
