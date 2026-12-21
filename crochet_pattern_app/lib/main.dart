@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'screens/home_screen.dart';
+import 'data/app_settings.dart';
+import 'screens/app_shell.dart';
 import 'screens/intro_screen.dart';
 import 'screens/login_screen.dart';
 import 'theme.dart';
@@ -16,6 +17,7 @@ const supabaseAnonKey =
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
+  await AppSettings.load();
   final prefs = await SharedPreferences.getInstance();
   // The intro shows once. On the web, add ?intro to the address to see it
   // again (handy while working on it), e.g. http://localhost:8093/?intro
@@ -41,7 +43,7 @@ class FroglessApp extends StatelessWidget {
       // Signed out, sign-in always has the intro underneath it, so Back
       // goes there.
       onGenerateInitialRoutes: (_) => signedIn
-          ? [MaterialPageRoute(builder: (_) => const HomeScreen())]
+          ? [MaterialPageRoute(builder: (_) => const AppShell())]
           : signedOutRoutes(showIntro: !seenIntro),
       onGenerateRoute: (_) => null,
     );

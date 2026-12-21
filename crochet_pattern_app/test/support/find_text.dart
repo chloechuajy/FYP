@@ -6,8 +6,6 @@ import 'package:flutter_test/flutter_test.dart';
 Finder findText(String text) => find.byWidgetPredicate(
   // Every Text builds a RichText underneath; matching only those finds each
   // piece of text once.
-  (w) =>
-      w is RichText &&
-      w.text.toPlainText().replaceAll(' ', ' ') == text,
+  (w) => w is RichText && w.text.toPlainText().replaceAll(' ', ' ') == text,
   description: 'text "$text"',
 );

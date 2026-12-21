@@ -20,7 +20,7 @@ import '../widgets/brand/motion.dart';
 import '../widgets/brand/paper_background.dart';
 import '../widgets/brand/wordmark.dart';
 import 'email_sign_in_screen.dart';
-import 'home_screen.dart';
+import 'app_shell.dart';
 import 'intro_screen.dart';
 
 /// Where Google sends the user back to on Android and iOS. Needs a
@@ -28,12 +28,12 @@ import 'intro_screen.dart';
 const mobileAuthRedirect = 'io.frogless.app://login-callback';
 
 /// The screens for someone signed out. With [showIntro] they start on the
-/// first intro card; otherwise on sign-in, with the intro's question page
+/// first intro card; otherwise on sign-in, with the intro's last card
 /// underneath so Back still goes somewhere.
 List<Route<void>> signedOutRoutes({required bool showIntro}) => [
   MaterialPageRoute(
     builder: (_) => IntroScreen(
-      startAtQuestion: !showIntro,
+      startAtEnd: !showIntro,
       onFinished: (ctx) => Navigator.of(ctx).push(LoginScreen.route()),
     ),
   ),
@@ -111,7 +111,7 @@ class _LoginScreenState extends State<LoginScreen> {
     if (_leaving || !mounted) return;
     _leaving = true;
     Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const HomeScreen()),
+      MaterialPageRoute(builder: (_) => const AppShell()),
       (_) => false,
     );
   }

@@ -1,6 +1,6 @@
-// First-launch intro: three swipeable cards showing what frogless does, then
-// "What brings you to frogless?", all on one strip you can swipe back and
-// forth. Then sign-in. Shown once, on first launch.
+// First-launch intro: three swipeable cards showing what frogless does, on
+// one strip you can swipe back and forth. Then sign-in. Shown once, on first
+// launch.
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
@@ -11,7 +11,6 @@ import '../widgets/brand/intro_illustrations.dart';
 import '../widgets/brand/motion.dart';
 import '../widgets/brand/paper_background.dart';
 import '../widgets/brand/wordmark.dart';
-import 'purpose_screen.dart';
 
 const introSeenKey = 'intro_seen';
 
@@ -41,17 +40,16 @@ const _pages = [
 ];
 
 class IntroScreen extends StatefulWidget {
-  /// Called once the intro is done (answers saved, or skipped), e.g. to go to
-  /// sign-in. Sign-in is pushed on top, so Back returns here.
+  /// Called once the intro is done (or skipped), e.g. to go to sign-in.
+  /// Sign-in is pushed on top, so Back returns here.
   final void Function(BuildContext context) onFinished;
 
-  /// Open on the question page (e.g. under sign-in, for Back) with any
-  /// earlier answers filled in.
-  final bool startAtQuestion;
+  /// Open on the last card (e.g. under sign-in, for Back).
+  final bool startAtEnd;
   const IntroScreen({
     super.key,
     required this.onFinished,
-    this.startAtQuestion = false,
+    this.startAtEnd = false,
   });
 
   @override
@@ -60,28 +58,11 @@ class IntroScreen extends StatefulWidget {
 
 class _IntroScreenState extends State<IntroScreen> {
   late final _pc = PageController(initialPage: _page);
-  late int _page = widget.startAtQuestion ? _pages.length : 0;
-  Purpose? _purpose;
-  Skill? _skill;
+  late int _page = widget.startAtEnd ? _count - 1 : 0;
   bool _saving = false;
 
-  @override
-  void initState() {
-    super.initState();
-    if (widget.startAtQuestion) {
-      loadOnboardingAnswers().then((a) {
-        if (!mounted || _purpose != null) return;
-        setState(() {
-          _purpose = a.purpose;
-          _skill = a.skill;
-        });
-      });
-    }
-  }
-
-  /// The three cards, then the "What brings you to frogless?" question.
-  static final _count = _pages.length + 1;
-  bool get _onQuestion => _page == _pages.length;
+  static final _count = _pages.length;
+  bool get _onLast => _page == _count - 1;
 
   @override
   void dispose() {
@@ -95,29 +76,18 @@ class _IntroScreenState extends State<IntroScreen> {
     curve: Curves.easeOutCubic,
   );
 
-  /// Marks the intro as seen and moves on. With [save], keeps the answers;
-  /// skipping clears any given earlier (e.g. before going back from sign-in).
-  Future<void> _finish({required bool save}) async {
+  /// Marks the intro as seen and moves on.
+  Future<void> _finish() async {
     if (_saving) return;
     _saving = true;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(introSeenKey, true);
-    if (save && _purpose != null) {
-      await prefs.setString(purposeKey, _purpose!.name);
-      _skill == null
-          ? await prefs.remove(skillKey)
-          : await prefs.setString(skillKey, _skill!.name);
-    } else {
-      await prefs.remove(purposeKey);
-      await prefs.remove(skillKey);
-    }
     _saving = false;
     if (mounted) widget.onFinished(context);
   }
 
   @override
   Widget build(BuildContext context) {
-    final canGo = !_onQuestion || _purpose != null;
     return Scaffold(
       body: PaperBackground(
         child: SafeArea(
@@ -127,8 +97,6 @@ class _IntroScreenState extends State<IntroScreen> {
               child: Column(
                 children: [
                   // Top bar: small brand on the left, Skip on the right.
-                  // On the cards Skip jumps to the question; on the question
-                  // it moves on without answering.
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
                     child: Row(
@@ -142,9 +110,7 @@ class _IntroScreenState extends State<IntroScreen> {
                         const Wordmark(width: 72),
                         const Spacer(),
                         TextButton(
-                          onPressed: _onQuestion
-                              ? () => _finish(save: false)
-                              : () => _goTo(_pages.length),
+                          onPressed: _finish,
                           style: TextButton.styleFrom(
                             foregroundColor: Pond.darkGreen,
                           ),
@@ -166,19 +132,12 @@ class _IntroScreenState extends State<IntroScreen> {
                       controller: _pc,
                       itemCount: _count,
                       onPageChanged: (i) => setState(() => _page = i),
-                      itemBuilder: (_, i) => i < _pages.length
-                          ? _PageBody(
-                              page: _pages[i],
-                              index: i,
-                              active: i == _page,
-                              controller: _pc,
-                            )
-                          : PurposeStep(
-                              purpose: _purpose,
-                              skill: _skill,
-                              onPurpose: (p) => setState(() => _purpose = p),
-                              onSkill: (s) => setState(() => _skill = s),
-                            ),
+                      itemBuilder: (_, i) => _PageBody(
+                        page: _pages[i],
+                        index: i,
+                        active: i == _page,
+                        controller: _pc,
+                      ),
                     ),
                   ),
                   Padding(
@@ -210,10 +169,8 @@ class _IntroScreenState extends State<IntroScreen> {
                         const Spacer(),
                         Squish(
                           child: FilledButton(
-                            onPressed: !canGo
-                                ? null
-                                : _onQuestion
-                                ? () => _finish(save: true)
+                            onPressed: _onLast
+                                ? _finish
                                 : () => _goTo(_page + 1),
                             style: FilledButton.styleFrom(
                               backgroundColor: Pond.darkGreen,
@@ -244,8 +201,8 @@ class _IntroScreenState extends State<IntroScreen> {
                                   AnimatedSwitcher(
                                     duration: const Duration(milliseconds: 200),
                                     child: Text(
-                                      _onQuestion ? 'Continue' : 'Next',
-                                      key: ValueKey(_onQuestion),
+                                      _onLast ? 'Get started' : 'Next',
+                                      key: ValueKey(_onLast),
                                     ),
                                   ),
                                   const SizedBox(width: 6),

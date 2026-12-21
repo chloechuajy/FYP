@@ -1,233 +1,571 @@
-// "Your patterns": start a new pattern, open the sample, or reopen a saved one.
-// The wording follows what the person said they're here for in the intro.
+// "Pattern Library", the first tab: compact top bar with logo + title + 3
+// quick icons (Filter, Stitch Guide, Search), dark-green Resume/Sample banner,
+// category/status filter pills (All, WIP, Done, Projects), and a 2-column grid
+// of 3D-preview cards whose stack layers correlate to the number of pieces.
+
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/dummy_data.dart';
 import '../data/pattern_repository.dart';
+import '../data/project_store.dart';
 import '../models/pattern_models.dart';
 import '../theme.dart';
 import '../widgets/brand/motion.dart';
-import '../widgets/brand/paper_background.dart';
-import '../widgets/brand/wordmark.dart';
-import '../widgets/yarn_mark.dart';
-import 'login_screen.dart';
-import 'purpose_screen.dart';
+import '../widgets/brand/tab_page_header.dart';
+import 'project_screen.dart';
 import 'step_builder_screen.dart';
+import 'stitch_guide_screen.dart';
 
-/// Faint dark-green outline used on cards, as on the intro.
-const _cardEdge = Color(0x260A3323);
+const _cardEdge = cardEdge;
+
+/// The saved pattern opened most recently, for the banner at the top.
+const _lastOpenedKey = 'last_opened_pattern';
 
 class HomeScreen extends StatefulWidget {
   /// Loads the saved patterns. Defaults to Supabase; tests pass their own.
   final Future<List<PatternSummary>> Function()? loadPatterns;
 
-  /// Who is signed in. Defaults to Supabase; tests pass their own.
-  final User? Function()? currentUser;
+  /// Fires when patterns change elsewhere (a new or imported one), so the
+  /// list reloads.
+  final Listenable? changes;
 
-  const HomeScreen({super.key, this.loadPatterns, this.currentUser});
+  /// Kept optional for compatibility with callers.
+  final VoidCallback? onReplayIntro;
+
+  /// Opens the New screen (Blank, Import, Project, or Starter Shapes).
+  final VoidCallback? onOpenNew;
+
+  const HomeScreen({
+    super.key,
+    this.loadPatterns,
+    this.changes,
+    this.onReplayIntro,
+    this.onOpenNew,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  final _projectStore = ProjectStore();
+  ProjectState _projects = const ProjectState();
   List<PatternSummary>? _patterns;
   String? _error;
-  Purpose? _purpose;
-
-  User? get _user => widget.currentUser != null
-      ? widget.currentUser!()
-      : Supabase.instance.client.auth.currentUser;
+  bool _searching = false;
+  String _query = '';
+  String? _selectedCategory; // null = All
+  String? _lastOpenedId;
+  final _searchController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     _refresh();
-    loadOnboardingAnswers().then((a) {
-      if (mounted) setState(() => _purpose = a.purpose);
-    });
+    widget.changes?.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    widget.changes?.removeListener(_refresh);
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _refresh() async {
+    final projectFuture = _projectStore.load();
     try {
       final load = widget.loadPatterns ?? PatternRepository().listPatterns;
       final list = await load();
+      final proj = await projectFuture;
+      final prefs = await SharedPreferences.getInstance();
       if (!mounted) return;
       setState(() {
         _patterns = list;
+        _lastOpenedId = prefs.getString(_lastOpenedKey);
+        _projects = proj;
         _error = null;
       });
     } catch (e) {
+      final proj = await projectFuture;
       if (!mounted) return;
-      setState(
-        () => _error = 'Couldn\'t load your patterns. Pull down to try again.',
-      );
+      setState(() {
+        _projects = proj;
+        _error = 'Couldn\'t load your patterns. Pull down to try again.';
+      });
     }
   }
 
-  Future<void> _open(StepBuilderScreen screen) async {
+  Future<void> _openBuilder(StepBuilderScreen screen) async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
     if (mounted) _refresh();
   }
 
-  Future<void> _newPattern() async {
-    final pattern = await showDialog<CrochetPattern>(
-      context: context,
-      builder: (_) => const _NewPatternDialog(),
+  Future<void> _openProject(AmigurumiProject project) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ProjectScreen(
+          project: project,
+          allPatterns: _patterns ?? const [],
+          projectState: _projects,
+          loadPatterns: widget.loadPatterns,
+        ),
+      ),
     );
-    if (pattern != null && mounted) {
-      _open(StepBuilderScreen(initialPattern: pattern));
-    }
+    if (mounted) _refresh();
   }
 
-  Future<void> _signOut() async {
-    await Supabase.instance.client.auth.signOut();
+  /// Opens a saved pattern and remembers it for the banner.
+  Future<void> _openSaved(String id) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_lastOpenedKey, id);
     if (!mounted) return;
-    // Sign-in, with the intro underneath it for Back.
-    final nav = Navigator.of(context);
-    final routes = signedOutRoutes(showIntro: false);
-    nav.pushAndRemoveUntil(routes.first, (_) => false);
-    for (final r in routes.skip(1)) {
-      nav.push(r);
-    }
+    setState(() => _lastOpenedId = id);
+    await _openBuilder(StepBuilderScreen(patternId: id));
   }
 
-  /// The line under "Your patterns", and the new-pattern card's words,
-  /// for what they said brings them here.
-  ({String intro, String newTitle, String newDetail})
-  get _words => switch (_purpose) {
-    Purpose.check => (
-      intro:
-          'Type in a pattern round by round and frogless checks every count.',
-      newTitle: 'Check a pattern',
-      newDetail: 'Type it in and see which rounds don\'t add up.',
-    ),
-    Purpose.plan => (
-      intro: 'See how much yarn a pattern needs and how big it will be.',
-      newTitle: 'Start a new pattern',
-      newDetail: 'Add its rounds to get yarn and size.',
-    ),
-    _ => (
-      intro: 'Build it round by round, with every count kept right.',
-      newTitle: 'Start a new pattern',
-      newDetail: 'Name it, pick your yarn and hook, then add rounds.',
-    ),
-  };
+  void _openStitchGuide() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const StitchGuideScreen()),
+    );
+  }
+
+  void _toggleSearch() {
+    setState(() {
+      _searching = !_searching;
+      if (!_searching) {
+        _query = '';
+        _searchController.clear();
+      }
+    });
+  }
+
+  void _openSample() =>
+      _openBuilder(StepBuilderScreen(initialPattern: buildDummyPattern()));
+
+  Future<void> _manageCategories() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Pond.paper,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (_) => _ManageCategoriesSheet(
+        initialCategories: _projects.allCategories,
+        onAdd: (name) async {
+          final next = await _projectStore.addCategory(name);
+          if (mounted) setState(() => _projects = next);
+          return next.allCategories;
+        },
+        onRename: (oldName, newName) async {
+          final next = await _projectStore.renameCategory(oldName, newName);
+          if (mounted) {
+            setState(() {
+              _projects = next;
+              if (_selectedCategory == oldName) _selectedCategory = newName;
+            });
+          }
+          return next.allCategories;
+        },
+        onDelete: (name) async {
+          final next = await _projectStore.deleteCategory(name);
+          if (mounted) {
+            setState(() {
+              _projects = next;
+              if (_selectedCategory == name) _selectedCategory = null;
+            });
+          }
+          return next.allCategories;
+        },
+      ),
+    );
+  }
+
+  Future<String?> _createCategory() async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => const _NewCategoryDialog(),
+    );
+    if (name == null || name.trim().isEmpty || !mounted) return null;
+    final next = await _projectStore.addCategory(name);
+    if (!mounted) return null;
+    setState(() => _projects = next);
+    return name.trim();
+  }
+
+  Future<void> _deleteCategory(String name) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: Pond.paper,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(
+          'Remove "$name"?',
+          style: headingStyle.copyWith(fontSize: 20),
+        ),
+        content: Text(
+          'Your patterns and projects stay safe — only this category label is removed.',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: Pond.darkGreen.withValues(alpha: 0.72),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            style: TextButton.styleFrom(foregroundColor: Pond.darkGreen),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFB0605A),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text(
+              'Remove',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    final next = await _projectStore.deleteCategory(name);
+    if (!mounted) return;
+    setState(() {
+      _projects = next;
+      if (_selectedCategory == name) _selectedCategory = null;
+    });
+  }
+
+  Future<void> _pickCategory(String itemId, String itemTitle) async {
+    final current = _projects.categoryFor(itemId);
+    final result =
+        await showModalBottomSheet<({String? category, bool createNew})>(
+          context: context,
+          backgroundColor: Pond.paper,
+          showDragHandle: true,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          builder: (_) => _PickCategorySheet(
+            itemTitle: itemTitle,
+            categories: _projects.allCategories,
+            selected: current,
+          ),
+        );
+    if (result == null || !mounted) return;
+    String? chosen = result.category;
+    if (result.createNew) {
+      chosen = await _createCategory();
+      if (chosen == null || !mounted) return;
+    }
+    if (chosen == null) return;
+    final next = await _projectStore.setItemCategory(itemId, chosen);
+    if (!mounted) return;
+    setState(() => _projects = next);
+  }
+
+  Future<void> _assignProject(PatternSummary pattern) async {
+    final currentId = _projects.projectIdFor(pattern.id);
+    final result =
+        await showModalBottomSheet<({String? projectId, bool createNew})>(
+          context: context,
+          backgroundColor: Pond.paper,
+          showDragHandle: true,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          builder: (_) => _AssignProjectSheet(
+            patternName: pattern.name,
+            projects: _projects.projects,
+            selectedProjectId: currentId,
+          ),
+        );
+    if (result == null || !mounted) return;
+    String? targetId = result.projectId;
+    if (result.createNew) {
+      final created = await createNewProject(context);
+      if (created == null || !mounted) return;
+      targetId = created.id;
+    }
+    final next = await _projectStore.assignPattern(pattern.id, targetId);
+    if (!mounted) return;
+    setState(() => _projects = next);
+  }
+
+  bool _matchesCategory(String itemId) {
+    if (_selectedCategory == null) return true;
+    return _projects.categoryFor(itemId) == _selectedCategory;
+  }
 
   @override
   Widget build(BuildContext context) {
     final patterns = _patterns;
-    final words = _words;
+    final hasPatterns = patterns != null && patterns.isNotEmpty;
+    // Include the built-in 3-sphere Snowman sample project in the live app
+    // (skipped when tests pass a mock loadPatterns).
+    final showSnowmanSample = widget.loadPatterns == null && patterns != null;
+    final snowmanProject = const AmigurumiProject(
+      id: snowmanProjectId,
+      name: 'Snowman',
+    );
+    final snowmanPieces = showSnowmanSample
+        ? [
+            for (final sp in buildSnowmanPatterns())
+              PatternSummary(
+                id: sp.id,
+                name: sp.name,
+                hookSizeMm: sp.hookSizeMm,
+                yarnWeightCategory: sp.yarnWeightCategory,
+              ),
+          ]
+        : const <PatternSummary>[];
+
+    final hasProjects = _projects.projects.isNotEmpty || showSnowmanSample;
+    final hasAnything = hasPatterns || hasProjects;
+    final q = _query.trim().toLowerCase();
+    final isFiltering = _selectedCategory != null || q.isNotEmpty;
+
+    // The pattern opened last (or newest) goes in the dark-green hero banner
+    // when browsing normally.
+    final lastOpened = hasPatterns
+        ? patterns.where((p) => p.id == _lastOpenedId).firstOrNull
+        : null;
+    final heroPattern = hasPatterns && !isFiltering
+        ? (lastOpened ?? patterns.first)
+        : null;
+
+    // Build shelf items: Snowman sample (live app) + user Projects + standalone patterns.
+    final shelfItems = <_ShelfItem>[];
+    if (hasAnything) {
+      final allSaved = patterns ?? const <PatternSummary>[];
+
+      // Built-in 3-sphere Snowman sample project
+      if (showSnowmanSample && _matchesCategory(snowmanProject.id)) {
+        final matchesQuery =
+            q.isEmpty || snowmanProject.name.toLowerCase().contains(q);
+        if (matchesQuery) {
+          shelfItems.add(
+            _ShelfProjectItem(
+              project: snowmanProject,
+              pieces: snowmanPieces,
+              isSample: true,
+            ),
+          );
+        }
+      }
+
+      // 1. User projects
+      for (final project in _projects.projects) {
+        final pieces = allSaved
+            .where((p) => _projects.projectIdFor(p.id) == project.id)
+            .toList();
+        if (!_matchesCategory(project.id)) continue;
+        if (q.isNotEmpty && !project.name.toLowerCase().contains(q)) {
+          continue;
+        }
+        shelfItems.add(_ShelfProjectItem(project: project, pieces: pieces));
+      }
+
+      // 2. Standalone patterns
+      for (final p in allSaved) {
+        if (_projects.projectIdFor(p.id) != null) continue;
+        if (heroPattern != null && p.id == heroPattern.id) continue;
+        if (!_matchesCategory(p.id)) continue;
+        if (q.isNotEmpty) {
+          final inName = p.name.toLowerCase().contains(q);
+          final inYarn =
+              p.yarnWeightCategory != null &&
+              yarnLabel(p.yarnWeightCategory).toLowerCase().contains(q);
+          if (!inName && !inYarn) continue;
+        }
+        shelfItems.add(_ShelfPatternItem(pattern: p));
+      }
+    }
+
+    // The app shell paints the paper behind every tab.
     return Scaffold(
-      body: PaperBackground(
-        child: SafeArea(
-          bottom: false,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: Column(
-                children: [
-                  _TopBar(user: _user, onSignOut: _signOut),
-                  Expanded(
-                    child: RefreshIndicator(
-                      color: Pond.teal,
-                      onRefresh: _refresh,
-                      child: ListView(
-                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
-                        children: [
-                          const Text('Your patterns', style: headingStyle),
-                          const SizedBox(height: 6),
-                          Text(
-                            noOrphan(words.intro),
-                            style: TextStyle(
-                              fontSize: 16,
-                              height: 1.45,
-                              fontWeight: FontWeight.w600,
-                              color: Pond.darkGreen.withValues(alpha: 0.72),
-                            ),
-                          ),
-                          const SizedBox(height: 22),
-                          FadeSlideIn(
-                            child: _NewPatternCard(
-                              title: words.newTitle,
-                              detail: words.newDetail,
-                              onTap: _newPattern,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          FadeSlideIn(
-                            delay: const Duration(milliseconds: 80),
-                            child: _SampleCard(
-                              onTap: () => _open(
-                                StepBuilderScreen(
-                                  initialPattern: buildDummyPattern(),
-                                ),
+      backgroundColor: Colors.transparent,
+      body: SafeArea(
+        bottom: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final expandedSearchWidth = (constraints.maxWidth - 36).clamp(
+                  120.0,
+                  524.0,
+                );
+                return Stack(
+                  children: [
+                    Column(
+                      children: [
+                        _TopBar(
+                          onOpenNew: widget.onOpenNew,
+                          onOpenStitchGuide: _openStitchGuide,
+                        ),
+                        Expanded(
+                          child: RefreshIndicator(
+                            color: Pond.teal,
+                            onRefresh: _refresh,
+                            child: ListView(
+                              // Clear of the floating bar.
+                              padding: EdgeInsets.fromLTRB(
+                                20,
+                                10,
+                                20,
+                                MediaQuery.paddingOf(context).bottom + 120,
                               ),
-                            ),
-                          ),
-                          const SizedBox(height: 30),
-                          Row(
-                            children: [
-                              const Text(
-                                'Saved',
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.w800,
-                                  color: Pond.darkGreen,
-                                ),
-                              ),
-                              if (patterns != null && patterns.isNotEmpty) ...[
-                                const SizedBox(width: 8),
-                                _CountPill(patterns.length),
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 12),
-                          if (_error != null)
-                            _Notice(
-                              icon: Icons.cloud_off_rounded,
-                              text: _error!,
-                              tone: Pond.rose,
-                            )
-                          else if (patterns == null)
-                            const Padding(
-                              padding: EdgeInsets.all(28),
-                              child: Center(
-                                child: CircularProgressIndicator(
-                                  color: Pond.teal,
-                                ),
-                              ),
-                            )
-                          else if (patterns.isEmpty)
-                            const _Notice(
-                              icon: Icons.bookmark_border_rounded,
-                              text: 'Nothing saved yet. Start a pattern above, or open the sample and save it.',
-                              tone: Pond.moss,
-                            )
-                          else
-                            for (final (i, p) in patterns.indexed)
-                              FadeSlideIn(
-                                delay: Duration(
-                                  milliseconds: 120 + 40 * i.clamp(0, 8),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.only(bottom: 10),
-                                  child: _PatternCard(
-                                    pattern: p,
-                                    onTap: () => _open(
-                                      StepBuilderScreen(patternId: p.id),
+                              children: [
+                                if (_error != null) ...[
+                                  FadeSlideIn(
+                                    child: _SampleHeroCard(onTap: _openSample),
+                                  ),
+                                  const SizedBox(height: 16),
+                                  _Notice(
+                                    icon: Icons.cloud_off_rounded,
+                                    text: _error!,
+                                    tone: Pond.rose,
+                                  ),
+                                ] else if (patterns == null) ...[
+                                  FadeSlideIn(
+                                    child: _SampleHeroCard(onTap: _openSample),
+                                  ),
+                                  const SizedBox(height: 24),
+                                  const Padding(
+                                    padding: EdgeInsets.all(28),
+                                    child: Center(
+                                      child: CircularProgressIndicator(
+                                        color: Pond.teal,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ),
-                        ],
+                                ] else if (!hasAnything) ...[
+                                  FadeSlideIn(
+                                    child: _SampleHeroCard(onTap: _openSample),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  _CategoryFilterStrip(
+                                    categories: _projects.allCategories,
+                                    selected: _selectedCategory,
+                                    onSelect: (c) =>
+                                        setState(() => _selectedCategory = c),
+                                    onManageCategories: _manageCategories,
+                                    onDeleteCategory: _deleteCategory,
+                                  ),
+                                  const SizedBox(height: 16),
+                                  const FadeSlideIn(
+                                    delay: Duration(milliseconds: 90),
+                                    child: _EmptyLibraryCard(),
+                                  ),
+                                ] else ...[
+                                  if (heroPattern != null) ...[
+                                    FadeSlideIn(
+                                      child: _HeroPatternCard(
+                                        pattern: heroPattern,
+                                        project: _projects.projectFor(
+                                          heroPattern.id,
+                                        ),
+                                        onTap: () => _openSaved(heroPattern.id),
+                                      ),
+                                    ),
+                                  ] else if (!hasPatterns) ...[
+                                    FadeSlideIn(
+                                      child: _SampleHeroCard(
+                                        onTap: _openSample,
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 14),
+                                  // Customisable category pills + [+] button below banner
+                                  _CategoryFilterStrip(
+                                    categories: _projects.allCategories,
+                                    selected: _selectedCategory,
+                                    onSelect: (c) =>
+                                        setState(() => _selectedCategory = c),
+                                    onManageCategories: _manageCategories,
+                                    onDeleteCategory: _deleteCategory,
+                                  ),
+                                  const SizedBox(height: 16),
+                                  if (shelfItems.isEmpty && isFiltering)
+                                    const _Notice(
+                                      icon: Icons.search_off_rounded,
+                                      text:
+                                          'Nothing matches that filter right now.',
+                                      tone: Pond.teal,
+                                    )
+                                  else if (shelfItems.isNotEmpty)
+                                    _ShelfGrid(
+                                      items: shelfItems,
+                                      categoryFor: _projects.categoryFor,
+                                      onOpenPattern: (p) => _openSaved(p.id),
+                                      onOpenProject: (item) {
+                                        if (item.isSample) {
+                                          Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) => ProjectScreen(
+                                                project: item.project,
+                                                allPatterns: item.pieces,
+                                                projectState: ProjectState(
+                                                  projects: [item.project],
+                                                  assignments: {
+                                                    for (final p in item.pieces)
+                                                      p.id: item.project.id,
+                                                  },
+                                                ),
+                                                loadPatterns: () async =>
+                                                    item.pieces,
+                                              ),
+                                            ),
+                                          );
+                                        } else {
+                                          _openProject(item.project);
+                                        }
+                                      },
+                                      onPickCategory: _pickCategory,
+                                      onAssignProject: _assignProject,
+                                    ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    // Expanding Search Bubble anchored right where the search
+                    // icon sits — expands smoothly leftward into a pill bar
+                    // with a lighter outline, drop shadow, and stationary icon.
+                    Positioned(
+                      top: 14,
+                      right: 20,
+                      child: _ExpandingSearchBubble(
+                        expanded: _searching,
+                        expandedWidth: expandedSearchWidth,
+                        controller: _searchController,
+                        onToggle: _toggleSearch,
+                        onChanged: (v) => setState(() => _query = v),
+                        onClear: () => setState(() {
+                          _query = '';
+                          _searchController.clear();
+                        }),
                       ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -236,91 +574,234 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// Logo and name on the left, account menu on the right.
+sealed class _ShelfItem {
+  const _ShelfItem();
+}
+
+class _ShelfProjectItem extends _ShelfItem {
+  final AmigurumiProject project;
+  final List<PatternSummary> pieces;
+  final bool isSample;
+  const _ShelfProjectItem({
+    required this.project,
+    required this.pieces,
+    this.isSample = false,
+  });
+}
+
+class _ShelfPatternItem extends _ShelfItem {
+  final PatternSummary pattern;
+  const _ShelfPatternItem({required this.pattern});
+}
+
+/// Top bar: [Frog logo] Pattern Library + New (+) + Stitch Guide icon (plus a
+/// 44px slot on the far right reserved for the expanding Search bubble).
 class _TopBar extends StatelessWidget {
-  final User? user;
-  final VoidCallback onSignOut;
-  const _TopBar({required this.user, required this.onSignOut});
+  final VoidCallback? onOpenNew;
+  final VoidCallback onOpenStitchGuide;
+
+  const _TopBar({this.onOpenNew, required this.onOpenStitchGuide});
+
+  @override
+  Widget build(BuildContext context) => TabPageHeader(
+    title: 'Pattern Library',
+    trailing: [
+      if (onOpenNew != null) ...[
+        const SizedBox(width: 6),
+        _HeaderIconButton(
+          tooltip: 'New',
+          icon: Icons.add_rounded,
+          active: false,
+          onTap: onOpenNew!,
+        ),
+      ],
+      const SizedBox(width: 6),
+      _HeaderIconButton(
+        tooltip: 'Stitch guide',
+        icon: Icons.menu_book_rounded,
+        active: false,
+        onTap: onOpenStitchGuide,
+      ),
+      // Reserves the exact footprint of the expanding Search bubble.
+      const SizedBox(width: 44),
+    ],
+  );
+}
+
+class _HeaderIconButton extends StatelessWidget {
+  final String tooltip;
+  final IconData icon;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _HeaderIconButton({
+    required this.tooltip,
+    required this.icon,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) => Squish(
+    child: Tooltip(
+      message: tooltip,
+      child: Material(
+        color: active ? Pond.darkGreen : Colors.white,
+        shape: CircleBorder(
+          side: BorderSide(
+            color: active ? Pond.darkGreen : _cardEdge,
+            width: 1.5,
+          ),
+        ),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: 38,
+            height: 38,
+            child: Icon(
+              icon,
+              size: 18,
+              color: active ? Pond.beige : Pond.darkGreen,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Circular search bubble anchored at the top-right that smoothly expands
+/// leftward into a floating pill search bar while keeping the search icon
+/// pinned in the exact same position.
+class _ExpandingSearchBubble extends StatelessWidget {
+  final bool expanded;
+  final double expandedWidth;
+  final TextEditingController controller;
+  final VoidCallback onToggle;
+  final ValueChanged<String> onChanged;
+  final VoidCallback onClear;
+
+  const _ExpandingSearchBubble({
+    required this.expanded,
+    required this.expandedWidth,
+    required this.controller,
+    required this.onToggle,
+    required this.onChanged,
+    required this.onClear,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final email = user?.email;
-    final guest = user == null || user!.isAnonymous || email == null;
-    final initial = (!guest && email.isNotEmpty)
-        ? email[0].toUpperCase()
-        : null;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 12, 0),
-      child: Row(
-        children: [
-          Image.asset(
-            'assets/images/frogless_logo.png',
-            width: 40,
-            excludeFromSemantics: true,
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      width: expanded ? expandedWidth : 38,
+      height: 38,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: Pond.darkGreen.withValues(alpha: expanded ? 0.16 : 0.15),
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Pond.darkGreen.withValues(alpha: expanded ? 0.12 : 0.04),
+            blurRadius: expanded ? 18 : 6,
+            offset: Offset(0, expanded ? 6 : 2),
           ),
-          const SizedBox(width: 8),
-          const Wordmark(width: 72),
-          const Spacer(),
-          PopupMenuButton<void>(
-            tooltip: 'Account',
-            position: PopupMenuPosition.under,
-            color: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: const BorderSide(color: _cardEdge),
-            ),
-            itemBuilder: (_) => [
-              PopupMenuItem<void>(
-                enabled: false,
-                child: Text(
-                  guest ? 'Looking around as a guest' : 'Signed in as $email',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Pond.darkGreen.withValues(alpha: 0.65),
-                  ),
-                ),
-              ),
-              const PopupMenuDivider(),
-              PopupMenuItem<void>(
-                onTap: onSignOut,
-                child: const Row(
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        alignment: Alignment.centerRight,
+        children: [
+          Positioned(
+            left: 14,
+            right: 36,
+            top: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              ignoring: !expanded,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 160),
+                opacity: expanded ? 1 : 0,
+                child: Row(
                   children: [
-                    Icon(Icons.logout_rounded, size: 20, color: Pond.darkGreen),
-                    SizedBox(width: 10),
-                    Text(
-                      'Sign out',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        color: Pond.darkGreen,
-                      ),
+                    Expanded(
+                      child: expanded
+                          ? TextField(
+                              controller: controller,
+                              autofocus: true,
+                              cursorColor: Pond.teal,
+                              onChanged: onChanged,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: Pond.darkGreen,
+                              ),
+                              decoration: InputDecoration(
+                                hintText: 'Search patterns or projects…',
+                                hintStyle: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Pond.darkGreen.withValues(alpha: 0.42),
+                                ),
+                                border: InputBorder.none,
+                                isDense: true,
+                                contentPadding: EdgeInsets.zero,
+                              ),
+                            )
+                          : const SizedBox.shrink(),
                     ),
+                    if (expanded && controller.text.isNotEmpty)
+                      GestureDetector(
+                        onTap: onClear,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 16,
+                            color: Pond.darkGreen.withValues(alpha: 0.45),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),
-            ],
-            child: Container(
-              width: 40,
-              height: 40,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: Pond.moss.withValues(alpha: 0.22),
-                shape: BoxShape.circle,
-              ),
-              child: initial == null
-                  ? const Icon(
-                      Icons.person_outline_rounded,
-                      color: Pond.darkGreen,
-                      size: 22,
-                    )
-                  : Text(
-                      initial,
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: Pond.darkGreen,
-                      ),
+            ),
+          ),
+          Positioned(
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: 35,
+            child: Tooltip(
+              message: expanded ? 'Close search' : 'Search patterns',
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onToggle,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  margin: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: expanded
+                        ? Pond.darkGreen.withValues(alpha: 0.10)
+                        : Colors.transparent,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Center(
+                    child: Icon(
+                      Icons.search_rounded,
+                      size: 18,
+                      color: expanded
+                          ? Pond.darkGreen
+                          : Pond.darkGreen.withValues(alpha: 0.7),
                     ),
+                  ),
+                ),
+              ),
             ),
           ),
         ],
@@ -329,16 +810,279 @@ class _TopBar extends StatelessWidget {
   }
 }
 
-/// The main action: dark green, like the buttons on the intro.
-class _NewPatternCard extends StatelessWidget {
-  final String title;
-  final String detail;
+/// Customisable category pills directly below the hero banner (All, user
+/// categories including In progress & Done, plus a [+] container to add or
+/// edit categories).
+class _CategoryFilterStrip extends StatelessWidget {
+  final List<String> categories;
+  final String? selected;
+  final ValueChanged<String?> onSelect;
+  final VoidCallback onManageCategories;
+  final ValueChanged<String> onDeleteCategory;
+
+  const _CategoryFilterStrip({
+    required this.categories,
+    required this.selected,
+    required this.onSelect,
+    required this.onManageCategories,
+    required this.onDeleteCategory,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          _FilterPill(
+            label: 'All',
+            selected: selected == null,
+            onTap: () => onSelect(null),
+          ),
+          for (final cat in categories) ...[
+            const SizedBox(width: 8),
+            GestureDetector(
+              onLongPress: () => onDeleteCategory(cat),
+              child: _FilterPill(
+                label: cat,
+                selected: selected == cat,
+                onTap: () => onSelect(selected == cat ? null : cat),
+              ),
+            ),
+          ],
+          const SizedBox(width: 8),
+          Squish(
+            child: Tooltip(
+              message: 'Add or edit categories',
+              child: Material(
+                color: Pond.beige,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  side: BorderSide(
+                    color: Pond.moss.withValues(alpha: 0.45),
+                    width: 1.5,
+                  ),
+                ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: onManageCategories,
+                  child: const SizedBox(
+                    width: 34,
+                    height: 31,
+                    child: Icon(
+                      Icons.add_rounded,
+                      size: 18,
+                      color: Pond.darkGreen,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  final String label;
+  final bool selected;
   final VoidCallback onTap;
-  const _NewPatternCard({
-    required this.title,
-    required this.detail,
+  const _FilterPill({
+    required this.label,
+    required this.selected,
     required this.onTap,
   });
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    child: GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? Pond.teal : Colors.white,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: selected ? Pond.teal : _cardEdge,
+            width: 1.5,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
+            color: selected ? Colors.white : Pond.darkGreen,
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Dark-green Craft Bench hero banner for the most recent pattern.
+class _HeroPatternCard extends StatelessWidget {
+  final PatternSummary pattern;
+  final AmigurumiProject? project;
+  final VoidCallback onTap;
+  const _HeroPatternCard({
+    required this.pattern,
+    this.project,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final name = pattern.name.trim();
+    final date = shortDate(pattern.createdAt);
+    final badgeText = project != null
+        ? (date.isEmpty ? project!.name : '${project!.name} · $date')
+        : (date.isEmpty ? 'Last worked on' : date);
+
+    return Squish(
+      child: Material(
+        color: Pond.darkGreen,
+        borderRadius: BorderRadius.circular(24),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(24),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Pond.beige.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: const BoxDecoration(
+                                color: Pond.moss,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                badgeText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Pond.beige,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        name.isEmpty ? 'Untitled pattern' : name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 20,
+                          height: 1.15,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.3,
+                          color: Pond.beige,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${yarnLabel(pattern.yarnWeightCategory)} · ${hookLabel(pattern.hookSizeMm)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: Pond.beige.withValues(alpha: 0.78),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Pond.beige,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Resume',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: Pond.darkGreen,
+                              ),
+                            ),
+                            SizedBox(width: 4),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: Pond.darkGreen,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Container(
+                  width: 82,
+                  height: 98,
+                  decoration: BoxDecoration(
+                    color: Pond.beige.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: Pond.beige.withValues(alpha: 0.14),
+                    ),
+                  ),
+                  child: _Shaded3DPreview(
+                    seed: pattern.id.hashCode,
+                    onDark: true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Dark-green Craft Bench hero banner for the sample sphere when nothing is
+/// saved yet.
+class _SampleHeroCard extends StatelessWidget {
+  final VoidCallback onTap;
+  const _SampleHeroCard({required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -350,81 +1094,10 @@ class _NewPatternCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(24),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(18, 18, 16, 18),
+            padding: const EdgeInsets.fromLTRB(18, 16, 16, 16),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: const BoxDecoration(
-                    color: Pond.beige,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.add_rounded,
-                    color: Pond.darkGreen,
-                    size: 28,
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: Pond.beige,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        noOrphan(detail),
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          height: 1.35,
-                          fontWeight: FontWeight.w600,
-                          color: Pond.beige.withValues(alpha: 0.75),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Icon(Icons.arrow_forward_rounded, color: Pond.beige),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SampleCard extends StatelessWidget {
-  final VoidCallback onTap;
-  const _SampleCard({required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return Squish(
-      child: Material(
-        color: Pond.beige,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
-          side: BorderSide(color: Pond.moss.withValues(alpha: 0.35)),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(24),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 16, 14),
-            child: Row(
-              children: [
-                const YarnMark(size: 64),
-                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -432,125 +1105,70 @@ class _SampleCard extends StatelessWidget {
                       const Text(
                         'Try the sample sphere',
                         style: TextStyle(
-                          fontSize: 16,
+                          fontSize: 20,
+                          height: 1.15,
                           fontWeight: FontWeight.w800,
-                          color: Pond.darkGreen,
+                          letterSpacing: -0.3,
+                          color: Pond.beige,
                         ),
                       ),
-                      const SizedBox(height: 2),
+                      const SizedBox(height: 4),
                       Text(
                         noOrphan(
                           'Three rounds: 6, 12 and 18 stitches, worsted on a 3.5 mm hook.',
                         ),
                         style: TextStyle(
-                          fontSize: 13.5,
+                          fontSize: 13,
                           height: 1.35,
                           fontWeight: FontWeight.w600,
-                          color: Pond.darkGreen.withValues(alpha: 0.65),
+                          color: Pond.beige.withValues(alpha: 0.78),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Pond.beige,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Open sample',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: Pond.darkGreen,
+                              ),
+                            ),
+                            SizedBox(width: 4),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 16,
+                              color: Pond.darkGreen,
+                            ),
+                          ],
                         ),
                       ),
                     ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: Pond.darkGreen.withValues(alpha: 0.6),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PatternCard extends StatelessWidget {
-  final PatternSummary pattern;
-  final VoidCallback onTap;
-  const _PatternCard({required this.pattern, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = pattern;
-    final name = p.name.trim();
-    return Squish(
-      child: Material(
-        color: Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: _cardEdge, width: 1.5),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(20),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-            child: Row(
-              children: [
-                // First letter of the name, like a label on a project bag.
-                Container(
-                  width: 44,
-                  height: 44,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: Pond.moss.withValues(alpha: 0.18),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Text(
-                    name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: Pond.darkGreen,
-                    ),
                   ),
                 ),
                 const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: Pond.darkGreen,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${yarnLabel(p.yarnWeightCategory)} · ${hookLabel(p.hookSizeMm)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: Pond.darkGreen.withValues(alpha: 0.65),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (p.createdAt != null) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    shortDate(p.createdAt),
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700,
-                      color: Pond.darkGreen.withValues(alpha: 0.5),
+                Container(
+                  width: 82,
+                  height: 98,
+                  decoration: BoxDecoration(
+                    color: Pond.beige.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: Pond.beige.withValues(alpha: 0.14),
                     ),
                   ),
-                ],
-                const SizedBox(width: 4),
-                Icon(
-                  Icons.chevron_right_rounded,
-                  color: Pond.darkGreen.withValues(alpha: 0.45),
+                  child: const _Shaded3DPreview(seed: 0, onDark: true),
                 ),
               ],
             ),
@@ -561,29 +1179,871 @@ class _PatternCard extends StatelessWidget {
   }
 }
 
-class _CountPill extends StatelessWidget {
-  final int count;
-  const _CountPill(this.count);
+/// Calm single empty card when nothing is in the library yet.
+class _EmptyLibraryCard extends StatelessWidget {
+  const _EmptyLibraryCard();
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
-    decoration: BoxDecoration(
-      color: Pond.moss.withValues(alpha: 0.22),
-      borderRadius: BorderRadius.circular(10),
-    ),
-    child: Text(
-      '$count',
-      style: const TextStyle(
-        fontSize: 13,
-        fontWeight: FontWeight.w800,
-        color: Pond.darkGreen,
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.76),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: _cardEdge, width: 1.5),
       ),
-    ),
-  );
+      child: Column(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: Pond.moss.withValues(alpha: 0.18),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.collections_bookmark_outlined,
+              color: Pond.darkGreen,
+              size: 22,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            noOrphan(
+              'Your library is empty. Tap + to start a pattern, or import one.',
+            ),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 14,
+              height: 1.45,
+              fontWeight: FontWeight.w600,
+              color: Pond.darkGreen.withValues(alpha: 0.72),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
-/// A soft message in place of the list: empty, or couldn't load.
+/// 2-column shelf grid mixing dynamically-stacked Project cards and flat
+/// single-piece Pattern cards.
+class _ShelfGrid extends StatelessWidget {
+  final List<_ShelfItem> items;
+  final String Function(String itemId) categoryFor;
+  final ValueChanged<PatternSummary> onOpenPattern;
+  final ValueChanged<_ShelfProjectItem> onOpenProject;
+  final void Function(String itemId, String title) onPickCategory;
+  final ValueChanged<PatternSummary> onAssignProject;
+
+  const _ShelfGrid({
+    required this.items,
+    required this.categoryFor,
+    required this.onOpenPattern,
+    required this.onOpenProject,
+    required this.onPickCategory,
+    required this.onAssignProject,
+  });
+
+  Widget _buildTile(_ShelfItem item, int index) {
+    final child = switch (item) {
+      _ShelfProjectItem(:final project, :final pieces) => _LibraryCard(
+        title: project.name,
+        subtitle: pieces.length == 1
+            ? '1 piece'
+            : '${pieces.length} pieces',
+        // Number of items correlates to the visible layers of the stack (1..4).
+        stackLayers: pieces.length <= 1 ? 1 : pieces.length.clamp(2, 4),
+        previewSeed: project.id.hashCode,
+        categoryLabel: categoryFor(project.id),
+        onTap: () => onOpenProject(item),
+        onTapCategory: () => onPickCategory(project.id, project.name),
+      ),
+      _ShelfPatternItem(:final pattern) => _LibraryCard(
+        title: pattern.name.trim().isEmpty ? 'Untitled' : pattern.name.trim(),
+        subtitle: pattern.hookSizeMm != null
+            ? hookLabel(pattern.hookSizeMm)
+            : yarnLabel(pattern.yarnWeightCategory),
+        stackLayers: 1,
+        previewSeed: pattern.id.hashCode,
+        categoryLabel: categoryFor(pattern.id),
+        onTap: () => onOpenPattern(pattern),
+        onLongPress: () => onAssignProject(pattern),
+        onTapCategory: () => onPickCategory(
+          pattern.id,
+          pattern.name.trim().isEmpty ? 'Untitled' : pattern.name.trim(),
+        ),
+      ),
+    };
+    return FadeSlideIn(
+      delay: Duration(milliseconds: 70 + 30 * index.clamp(0, 8)),
+      child: child,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <Widget>[];
+    for (var i = 0; i < items.length; i += 2) {
+      final left = items[i];
+      final right = i + 1 < items.length ? items[i + 1] : null;
+      rows.add(
+        Padding(
+          padding: EdgeInsets.only(bottom: i + 2 < items.length ? 14 : 0),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(child: _buildTile(left, i)),
+              const SizedBox(width: 12),
+              Expanded(
+                child: right == null
+                    ? const SizedBox.shrink()
+                    : _buildTile(right, i + 1),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Column(children: rows);
+  }
+}
+
+/// Library card matching Chloe's sketch:
+/// - Dynamic stacked layers behind the card correlating to item count (1..4)
+/// - Generous 3D-style shaded preview window
+/// - Bottom row with title + subtitle on the left, tappable category pill
+///   ("In progress", "Done", or custom category) on the right.
+class _LibraryCard extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final int stackLayers; // 1 = flat, 2..4 = stacked layers
+  final int previewSeed;
+  final String categoryLabel;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final VoidCallback onTapCategory;
+
+  const _LibraryCard({
+    required this.title,
+    required this.subtitle,
+    required this.stackLayers,
+    required this.previewSeed,
+    required this.categoryLabel,
+    required this.onTap,
+    this.onLongPress,
+    required this.onTapCategory,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final extraLayers = (stackLayers - 1).clamp(0, 3);
+    const layerStepY = 5.0;
+    const layerStepX = 5.0;
+    final isDone = categoryLabel == defaultDoneCategory;
+    final isCustom =
+        categoryLabel.isNotEmpty &&
+        categoryLabel != defaultInProgressCategory &&
+        !isDone;
+
+    return Squish(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          // Draw back-to-front stack layers so layer count = piece count.
+          for (var i = extraLayers; i >= 1; i--)
+            Positioned(
+              top: (extraLayers - i) * layerStepY,
+              left: i * layerStepX,
+              right: i * layerStepX,
+              height: 24,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: i == extraLayers
+                      ? Pond.beige
+                      : i == extraLayers - 1
+                      ? Pond.paper
+                      : Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: i == extraLayers
+                        ? Pond.moss.withValues(alpha: 0.48)
+                        : _cardEdge,
+                    width: 1.4,
+                  ),
+                ),
+              ),
+            ),
+          // Front card
+          Padding(
+            padding: EdgeInsets.only(top: extraLayers * layerStepY),
+            child: Material(
+              color: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+                side: const BorderSide(color: _cardEdge, width: 1.5),
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(20),
+                onTap: onTap,
+                onLongPress: onLongPress,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // 3D-style preview window
+                      Container(
+                        height: 98,
+                        width: double.infinity,
+                        decoration: BoxDecoration(
+                          color: Pond.paper,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: Pond.darkGreen.withValues(alpha: 0.06),
+                          ),
+                        ),
+                        child: _Shaded3DPreview(
+                          seed: previewSeed,
+                          onDark: false,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Pond.darkGreen,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: Pond.darkGreen.withValues(
+                                      alpha: 0.58,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (categoryLabel.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            Flexible(
+                              flex: 0,
+                              child: GestureDetector(
+                                onTap: onTapCategory,
+                                child: Container(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 78,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isDone
+                                        ? AppColors.mossSoft
+                                        : isCustom
+                                        ? AppColors.lilacSoft
+                                        : Pond.beige,
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color: isDone
+                                          ? AppColors.moss.withValues(
+                                              alpha: 0.35,
+                                            )
+                                          : isCustom
+                                          ? AppColors.lilac.withValues(
+                                              alpha: 0.35,
+                                            )
+                                          : Pond.moss.withValues(alpha: 0.4),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    categoryLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w800,
+                                      color: isDone
+                                          ? AppColors.moss
+                                          : isCustom
+                                          ? AppColors.lilac
+                                          : Pond.darkGreen,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ManageCategoriesSheet extends StatefulWidget {
+  final List<String> initialCategories;
+  final Future<List<String>> Function(String name) onAdd;
+  final Future<List<String>> Function(String oldName, String newName) onRename;
+  final Future<List<String>> Function(String name) onDelete;
+
+  const _ManageCategoriesSheet({
+    required this.initialCategories,
+    required this.onAdd,
+    required this.onRename,
+    required this.onDelete,
+  });
+
+  @override
+  State<_ManageCategoriesSheet> createState() => _ManageCategoriesSheetState();
+}
+
+class _ManageCategoriesSheetState extends State<_ManageCategoriesSheet> {
+  final _controller = TextEditingController();
+  late List<String> _custom = List.of(widget.initialCategories);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add() async {
+    final trimmed = _controller.text.trim();
+    if (trimmed.isEmpty) return;
+    final next = await widget.onAdd(trimmed);
+    if (!mounted) return;
+    _controller.clear();
+    setState(() => _custom = List.of(next));
+  }
+
+  Future<void> _rename(String oldName) async {
+    final editCtrl = TextEditingController(text: oldName);
+    final updatedName = await showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: Pond.paper,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text('Rename category', style: headingStyle.copyWith(fontSize: 20)),
+        content: TextField(
+          controller: editCtrl,
+          autofocus: true,
+          cursorColor: Pond.teal,
+          textCapitalization: TextCapitalization.sentences,
+          onSubmitted: (v) => Navigator.of(context).pop(v.trim()),
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: Colors.white,
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(color: _cardEdge, width: 1.5),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: const BorderSide(color: Pond.teal, width: 2),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            style: TextButton.styleFrom(foregroundColor: Pond.darkGreen),
+            child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(editCtrl.text.trim()),
+            style: FilledButton.styleFrom(
+              backgroundColor: Pond.darkGreen,
+              foregroundColor: Pond.beige,
+            ),
+            child: const Text('Save', style: TextStyle(fontWeight: FontWeight.w800)),
+          ),
+        ],
+      ),
+    );
+    editCtrl.dispose();
+    if (updatedName == null || updatedName.isEmpty || updatedName == oldName) {
+      return;
+    }
+    final next = await widget.onRename(oldName, updatedName);
+    if (mounted) setState(() => _custom = List.of(next));
+  }
+
+  Future<void> _delete(String name) async {
+    final next = await widget.onDelete(name);
+    if (mounted) setState(() => _custom = List.of(next));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + bottomInset),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Categories',
+                style: headingStyle.copyWith(fontSize: 22),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      cursorColor: Pond.teal,
+                      textCapitalization: TextCapitalization.sentences,
+                      onSubmitted: (_) => _add(),
+                      decoration: InputDecoration(
+                        hintText: 'Add a category (e.g. Gifts)',
+                        filled: true,
+                        fillColor: Colors.white,
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: _cardEdge,
+                            width: 1.5,
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: Pond.teal,
+                            width: 2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: _add,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Pond.darkGreen,
+                      foregroundColor: Pond.beige,
+                      minimumSize: const Size(0, 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: const Text(
+                      'Add',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (_custom.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'No categories yet — add one above.',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: Pond.darkGreen.withValues(alpha: 0.6),
+                    ),
+                  ),
+                ),
+              for (final cat in _custom)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: _cardEdge, width: 1.5),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            cat,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                              color: Pond.darkGreen,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Rename',
+                          visualDensity: VisualDensity.compact,
+                          icon: Icon(
+                            Icons.edit_outlined,
+                            size: 18,
+                            color: Pond.darkGreen.withValues(alpha: 0.7),
+                          ),
+                          onPressed: () => _rename(cat),
+                        ),
+                        IconButton(
+                          tooltip: 'Delete',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                            color: Color(0xFFB0605A),
+                          ),
+                          onPressed: () => _delete(cat),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NewCategoryDialog extends StatefulWidget {
+  const _NewCategoryDialog();
+
+  @override
+  State<_NewCategoryDialog> createState() => _NewCategoryDialogState();
+}
+
+class _NewCategoryDialogState extends State<_NewCategoryDialog> {
+  final _name = TextEditingController();
+  String? _problem;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final trimmed = _name.text.trim();
+    if (trimmed.isEmpty) {
+      setState(() => _problem = 'Give the category a name.');
+      return;
+    }
+    Navigator.of(context).pop(trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: Pond.paper,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      title: Text('New category', style: headingStyle.copyWith(fontSize: 22)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Organise your library however you like (e.g. Gifts, Keychains, Plushies).',
+            style: TextStyle(
+              fontSize: 13.5,
+              height: 1.35,
+              fontWeight: FontWeight.w600,
+              color: Pond.darkGreen.withValues(alpha: 0.68),
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _name,
+            autofocus: true,
+            cursorColor: Pond.teal,
+            textCapitalization: TextCapitalization.sentences,
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              labelText: 'Category name',
+              hintText: 'e.g. Gifts',
+              filled: true,
+              fillColor: Colors.white,
+              labelStyle: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: Pond.darkGreen.withValues(alpha: 0.7),
+              ),
+              floatingLabelStyle: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: Pond.teal,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: _cardEdge, width: 1.5),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: Pond.teal, width: 2),
+              ),
+            ),
+          ),
+          if (_problem != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              _problem!,
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: Color(0xFFB0605A),
+              ),
+            ),
+          ],
+        ],
+      ),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(foregroundColor: Pond.darkGreen),
+          child: const Text(
+            'Cancel',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          style: FilledButton.styleFrom(
+            backgroundColor: Pond.darkGreen,
+            foregroundColor: Pond.beige,
+            minimumSize: const Size(0, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+            ),
+          ),
+          child: const Text(
+            'Add',
+            style: TextStyle(fontWeight: FontWeight.w800),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PickCategorySheet extends StatelessWidget {
+  final String itemTitle;
+  final List<String> categories;
+  final String selected;
+
+  const _PickCategorySheet({
+    required this.itemTitle,
+    required this.categories,
+    required this.selected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Category for "$itemTitle"',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: headingStyle.copyWith(fontSize: 20),
+            ),
+            const SizedBox(height: 14),
+            for (final cat in categories)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Material(
+                  color: selected == cat ? Pond.beige : Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(
+                      color: selected == cat ? Pond.moss : _cardEdge,
+                      width: 1.5,
+                    ),
+                  ),
+                  child: ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    title: Text(
+                      cat,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: Pond.darkGreen,
+                      ),
+                    ),
+                    trailing: selected == cat
+                        ? const Icon(Icons.check_rounded, color: Pond.teal)
+                        : null,
+                    onTap: () => Navigator.of(
+                      context,
+                    ).pop((category: cat, createNew: false)),
+                  ),
+                ),
+              ),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () => Navigator.of(
+                  context,
+                ).pop((category: null, createNew: true)),
+                icon: const Icon(Icons.add_rounded, size: 20),
+                label: const Text('New category'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Pond.darkGreen,
+                  foregroundColor: Pond.beige,
+                  minimumSize: const Size(0, 48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  textStyle: const TextStyle(
+                    fontFamily: bodyFont,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Soft 3D-shaded amigurumi silhouette placeholder, designed so the real
+/// interactive 3D stitch view can drop straight into this box later.
+class _Shaded3DPreview extends StatelessWidget {
+  final int seed;
+  final bool onDark;
+
+  const _Shaded3DPreview({required this.seed, required this.onDark});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _Shaded3DPainter(seed: seed, onDark: onDark),
+      size: Size.infinite,
+    );
+  }
+}
+
+class _Shaded3DPainter extends CustomPainter {
+  final int seed;
+  final bool onDark;
+
+  const _Shaded3DPainter({required this.seed, required this.onDark});
+
+  static const _palettes = <List<Color>>[
+    [Color(0xFFA7BC7A), Pond.moss, Color(0xFF4D6330)], // frog moss
+    [Color(0xFF3E8A9B), Pond.teal, Color(0xFF0A3945)], // yarn teal
+    [Color(0xFFE5B4AC), Pond.rose, Color(0xFFA26158)], // dusty rose
+    [Color(0xFFFDFBE7), Pond.beige, Color(0xFFC8BE8C)], // warm cream
+  ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height * 0.48;
+    final r = math.min(size.width, size.height) * 0.31;
+    final shape = seed.abs() % 3; // 0 = sphere, 1 = oval/bee, 2 = plushie head
+    final colors = _palettes[seed.abs() % _palettes.length];
+
+    // Soft ground shadow
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: Offset(cx, cy + r * 0.96),
+        width: r * 1.65,
+        height: r * 0.34,
+      ),
+      Paint()
+        ..color = (onDark ? Colors.black : Pond.darkGreen).withValues(
+          alpha: onDark ? 0.28 : 0.10,
+        )
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4),
+    );
+
+    final rx = shape == 1 ? r * 1.16 : r;
+    final ry = shape == 2 ? r * 0.92 : r * 0.98;
+    final bodyRect = Rect.fromCenter(
+      center: Offset(cx, cy),
+      width: rx * 2,
+      height: ry * 2,
+    );
+
+    // 3D radial shading
+    final bodyPaint = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(-0.35, -0.4),
+        radius: 1.05,
+        colors: colors,
+        stops: const [0.0, 0.58, 1.0],
+      ).createShader(bodyRect);
+
+    canvas.drawOval(bodyRect, bodyPaint);
+
+    // Subtle crochet round contour rings (gives the 3D stitch-round feel)
+    final ringPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.26)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+
+    canvas.save();
+    canvas.clipPath(Path()..addOval(bodyRect));
+    for (final frac in const [-0.45, -0.15, 0.15, 0.45]) {
+      final y = cy + ry * frac;
+      final ringRect = Rect.fromCenter(
+        center: Offset(cx, y),
+        width: rx * 2.05,
+        height: ry * 0.42,
+      );
+      canvas.drawArc(ringRect, 0.15, math.pi - 0.3, false, ringPaint);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_Shaded3DPainter old) =>
+      old.seed != seed || old.onDark != onDark;
+}
+
+/// A soft message in place of the list: empty filter, or couldn't load.
 class _Notice extends StatelessWidget {
   final IconData icon;
   final String text;
@@ -617,6 +2077,264 @@ class _Notice extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Asks for a project name and creates an amigurumi project in [ProjectStore].
+Future<AmigurumiProject?> createNewProject(BuildContext context) async {
+  final name = await showDialog<String>(
+    context: context,
+    builder: (_) => const _NewProjectDialog(),
+  );
+  if (name == null || name.trim().isEmpty) return null;
+  final next = await ProjectStore().createProject(name);
+  return next.projects.isNotEmpty ? next.projects.last : null;
+}
+
+class _NewProjectDialog extends StatefulWidget {
+  const _NewProjectDialog();
+
+  @override
+  State<_NewProjectDialog> createState() => _NewProjectDialogState();
+}
+
+class _NewProjectDialogState extends State<_NewProjectDialog> {
+  final _name = TextEditingController();
+  String? _problem;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final trimmed = _name.text.trim();
+    if (trimmed.isEmpty) {
+      setState(() => _problem = 'Give the project a name.');
+      return;
+    }
+    Navigator.of(context).pop(trimmed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: Pond.paper,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      title: Text(
+        'New amigurumi project',
+        style: headingStyle.copyWith(fontSize: 22),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Group multiple pieces like head, body, arms and legs together.',
+            style: TextStyle(
+              fontSize: 13.5,
+              height: 1.35,
+              fontWeight: FontWeight.w600,
+              color: Pond.darkGreen.withValues(alpha: 0.68),
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _name,
+            autofocus: true,
+            cursorColor: Pond.teal,
+            textCapitalization: TextCapitalization.sentences,
+            onSubmitted: (_) => _submit(),
+            decoration: InputDecoration(
+              labelText: 'Project name',
+              hintText: 'e.g. Lily Frog',
+              filled: true,
+              fillColor: Colors.white,
+              labelStyle: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: Pond.darkGreen.withValues(alpha: 0.7),
+              ),
+              floatingLabelStyle: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: Pond.teal,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: _cardEdge, width: 1.5),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: Pond.teal, width: 2),
+              ),
+            ),
+          ),
+          if (_problem != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              _problem!,
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: Color(0xFFB0605A),
+              ),
+            ),
+          ],
+        ],
+      ),
+      actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          style: TextButton.styleFrom(foregroundColor: Pond.darkGreen),
+          child: const Text(
+            'Cancel',
+            style: TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          style: FilledButton.styleFrom(
+            backgroundColor: Pond.darkGreen,
+            foregroundColor: Pond.beige,
+            minimumSize: const Size(0, 44),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(22),
+            ),
+          ),
+          child: const Text(
+            'Create',
+            style: TextStyle(fontWeight: FontWeight.w800),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _AssignProjectSheet extends StatelessWidget {
+  final String patternName;
+  final List<AmigurumiProject> projects;
+  final String? selectedProjectId;
+
+  const _AssignProjectSheet({
+    required this.patternName,
+    required this.projects,
+    required this.selectedProjectId,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Move "$patternName" to a project',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: headingStyle.copyWith(fontSize: 20),
+            ),
+            const SizedBox(height: 14),
+            if (projects.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'No projects yet. Create one to group pieces of the same amigurumi.',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: Pond.darkGreen.withValues(alpha: 0.68),
+                  ),
+                ),
+              ),
+            for (final project in projects)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Material(
+                  color: selectedProjectId == project.id
+                      ? Pond.beige
+                      : Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    side: BorderSide(
+                      color: selectedProjectId == project.id
+                          ? Pond.moss
+                          : _cardEdge,
+                      width: 1.5,
+                    ),
+                  ),
+                  child: ListTile(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    leading: const Icon(
+                      Icons.layers_outlined,
+                      color: Pond.darkGreen,
+                    ),
+                    title: Text(
+                      project.name,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        color: Pond.darkGreen,
+                      ),
+                    ),
+                    trailing: selectedProjectId == project.id
+                        ? const Icon(Icons.check_rounded, color: Pond.teal)
+                        : null,
+                    onTap: () => Navigator.of(
+                      context,
+                    ).pop((projectId: project.id, createNew: false)),
+                  ),
+                ),
+              ),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () => Navigator.of(
+                  context,
+                ).pop((projectId: null, createNew: true)),
+                icon: const Icon(Icons.add_rounded, size: 20),
+                label: const Text('New amigurumi project'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Pond.darkGreen,
+                  foregroundColor: Pond.beige,
+                  minimumSize: const Size(0, 48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  textStyle: const TextStyle(
+                    fontFamily: bodyFont,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Asks for a name, hook and yarn, then opens the builder on the new
+/// pattern. Returns true if a pattern was created, false if cancelled.
+Future<bool> startNewPattern(BuildContext context) async {
+  final pattern = await showDialog<CrochetPattern>(
+    context: context,
+    builder: (_) => const _NewPatternDialog(),
+  );
+  if (pattern == null || !context.mounted) return false;
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => StepBuilderScreen(initialPattern: pattern),
+    ),
+  );
+  return true;
 }
 
 class _NewPatternDialog extends StatefulWidget {
@@ -742,7 +2460,7 @@ class _NewPatternDialogState extends State<_NewPatternDialog> {
                 _problem!,
                 style: const TextStyle(
                   fontWeight: FontWeight.w700,
-                  color: Color(0xFFB0605A), // darker rose, readable on paper
+                  color: Color(0xFFB0605A),
                 ),
               ),
             ],

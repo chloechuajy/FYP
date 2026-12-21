@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 class AppColors {
   static const moss = Color(0xFF3E6B48); // primary actions, increases
   static const mossSoft = Color(0xFFDCE8DD);
-  static const lilac = Color(0xFF7D62A8); // repeat brackets, decreases
+  static const rose = Color(0xFFB0605A); // decreases, warnings (readable rose)
+  static const roseSoft = Color(0xFFF5E1DE);
+  static const lilac = Color(0xFF7D62A8); // repeat brackets
   static const lilacSoft = Color(0xFFEAE3F4);
   static const linen = Color(0xFFF6F6F3); // page background
   static const ink = Color(0xFF23262B);
@@ -27,6 +29,9 @@ class Pond {
 
 /// Font families bundled in assets/fonts.
 const bodyFont = 'Nunito';
+
+/// Faint dark-green outline used on cards and fields.
+const cardEdge = Color(0x260A3323);
 
 /// Keeps the last two words of [text] on the same line, so a heading or
 /// paragraph never ends with one word on its own (an "orphan").
@@ -79,7 +84,7 @@ ThemeData buildTheme() {
     return (background: AppColors.mossSoft, foreground: AppColors.moss);
   }
   if (produces < consumes) {
-    return (background: AppColors.lilacSoft, foreground: AppColors.lilac);
+    return (background: AppColors.roseSoft, foreground: AppColors.rose);
   }
   return (background: AppColors.plainSoft, foreground: AppColors.ink);
 }
