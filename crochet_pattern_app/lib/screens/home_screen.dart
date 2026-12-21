@@ -414,7 +414,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     Column(
                       children: [
                         _TopBar(
-                          onOpenNew: widget.onOpenNew,
                           onOpenStitchGuide: _openStitchGuide,
                         ),
                         Expanded(
@@ -467,6 +466,20 @@ class _HomeScreenState extends State<HomeScreen> {
                                     onDeleteCategory: _deleteCategory,
                                   ),
                                   const SizedBox(height: 16),
+                                  if (widget.onOpenNew != null) ...[
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: _NewLibraryTile(
+                                            onTap: widget.onOpenNew!,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        const Expanded(child: SizedBox.shrink()),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 16),
+                                  ],
                                   const FadeSlideIn(
                                     delay: Duration(milliseconds: 90),
                                     child: _EmptyLibraryCard(),
@@ -507,9 +520,13 @@ class _HomeScreenState extends State<HomeScreen> {
                                           'Nothing matches that filter right now.',
                                       tone: Pond.teal,
                                     )
-                                  else if (shelfItems.isNotEmpty)
+                                  else if (shelfItems.isNotEmpty ||
+                                      widget.onOpenNew != null)
                                     _ShelfGrid(
                                       items: shelfItems,
+                                      onOpenNew: isFiltering
+                                          ? null
+                                          : widget.onOpenNew,
                                       categoryFor: _projects.categoryFor,
                                       onOpenPattern: (p) => _openSaved(p.id),
                                       onOpenProject: (item) {
@@ -594,28 +611,18 @@ class _ShelfPatternItem extends _ShelfItem {
   const _ShelfPatternItem({required this.pattern});
 }
 
-/// Top bar: [Frog logo] Pattern Library + New (+) + Stitch Guide icon (plus a
-/// 44px slot on the far right reserved for the expanding Search bubble).
+/// Top bar: [Frog logo] Pattern Library + Stitch Guide icon (plus a 44px slot
+/// on the far right reserved for the expanding Search bubble).
 class _TopBar extends StatelessWidget {
-  final VoidCallback? onOpenNew;
   final VoidCallback onOpenStitchGuide;
 
-  const _TopBar({this.onOpenNew, required this.onOpenStitchGuide});
+  const _TopBar({required this.onOpenStitchGuide});
 
   @override
   Widget build(BuildContext context) => TabPageHeader(
     title: 'Pattern Library',
     trailing: [
-      if (onOpenNew != null) ...[
-        const SizedBox(width: 6),
-        _HeaderIconButton(
-          tooltip: 'New',
-          icon: Icons.add_rounded,
-          active: false,
-          onTap: onOpenNew!,
-        ),
-      ],
-      const SizedBox(width: 6),
+      const SizedBox(width: 8),
       _HeaderIconButton(
         tooltip: 'Stitch guide',
         icon: Icons.menu_book_rounded,
@@ -1226,10 +1233,11 @@ class _EmptyLibraryCard extends StatelessWidget {
   }
 }
 
-/// 2-column shelf grid mixing dynamically-stacked Project cards and flat
-/// single-piece Pattern cards.
+/// 2-column shelf grid mixing dynamically-stacked Project cards, flat
+/// single-piece Pattern cards, and an optional leading "New" (+) card.
 class _ShelfGrid extends StatelessWidget {
   final List<_ShelfItem> items;
+  final VoidCallback? onOpenNew;
   final String Function(String itemId) categoryFor;
   final ValueChanged<PatternSummary> onOpenPattern;
   final ValueChanged<_ShelfProjectItem> onOpenProject;
@@ -1238,6 +1246,7 @@ class _ShelfGrid extends StatelessWidget {
 
   const _ShelfGrid({
     required this.items,
+    this.onOpenNew,
     required this.categoryFor,
     required this.onOpenPattern,
     required this.onOpenProject,
@@ -1283,23 +1292,23 @@ class _ShelfGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tiles = <Widget>[
+      if (onOpenNew != null) _NewLibraryTile(onTap: onOpenNew!),
+      for (var i = 0; i < items.length; i++) _buildTile(items[i], i),
+    ];
     final rows = <Widget>[];
-    for (var i = 0; i < items.length; i += 2) {
-      final left = items[i];
-      final right = i + 1 < items.length ? items[i + 1] : null;
+    for (var i = 0; i < tiles.length; i += 2) {
+      final left = tiles[i];
+      final right = i + 1 < tiles.length ? tiles[i + 1] : null;
       rows.add(
         Padding(
-          padding: EdgeInsets.only(bottom: i + 2 < items.length ? 14 : 0),
+          padding: EdgeInsets.only(bottom: i + 2 < tiles.length ? 14 : 0),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Expanded(child: _buildTile(left, i)),
+              Expanded(child: left),
               const SizedBox(width: 12),
-              Expanded(
-                child: right == null
-                    ? const SizedBox.shrink()
-                    : _buildTile(right, i + 1),
-              ),
+              Expanded(child: right ?? const SizedBox.shrink()),
             ],
           ),
         ),
@@ -1307,6 +1316,113 @@ class _ShelfGrid extends StatelessWidget {
     }
     return Column(children: rows);
   }
+}
+
+/// First tile in the Pattern Library grid (to the left of the first project):
+/// dashed rounded card with a centered "+" button to start a pattern/project.
+class _NewLibraryTile extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _NewLibraryTile({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Squish(
+      child: Tooltip(
+        message: 'New',
+        child: CustomPaint(
+          painter: _DashedRRectPainter(
+            color: Pond.darkGreen.withValues(alpha: 0.24),
+            radius: 20,
+          ),
+          child: Material(
+            color: Colors.white.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(20),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: onTap,
+              child: SizedBox(
+                height: 164,
+                width: double.infinity,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: const BoxDecoration(
+                        color: Pond.darkGreen,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.add_rounded,
+                        color: Pond.beige,
+                        size: 26,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'New',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: Pond.darkGreen,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Pattern or project',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Pond.darkGreen.withValues(alpha: 0.56),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DashedRRectPainter extends CustomPainter {
+  final Color color;
+  final double radius;
+
+  const _DashedRRectPainter({required this.color, required this.radius});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rrect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(0.75, 0.75, size.width - 1.5, size.height - 1.5),
+      Radius.circular(radius),
+    );
+    final path = Path()..addRRect(rrect);
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+
+    const dashLength = 7.0;
+    const gapLength = 5.0;
+    for (final metric in path.computeMetrics()) {
+      var dist = 0.0;
+      while (dist < metric.length) {
+        final next = math.min(dist + dashLength, metric.length);
+        canvas.drawPath(metric.extractPath(dist, next), paint);
+        dist += dashLength + gapLength;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedRRectPainter old) =>
+      old.color != color || old.radius != radius;
 }
 
 /// Library card matching Chloe's sketch:
