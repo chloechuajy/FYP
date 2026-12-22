@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/app_settings.dart';
 import '../data/dummy_data.dart';
 import '../data/pattern_repository.dart';
 import '../data/project_store.dart';
@@ -156,11 +157,19 @@ class _HomeScreenState extends State<HomeScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (_) => _ManageCategoriesSheet(
-        initialCategories: _projects.allCategories,
-        onAdd: (name) async {
-          final next = await _projectStore.addCategory(name);
+        initialState: _projects,
+        onAdd: (name, colorKey) async {
+          final next = await _projectStore.addCategory(
+            name,
+            colorKey: colorKey,
+          );
           if (mounted) setState(() => _projects = next);
-          return next.allCategories;
+          return next;
+        },
+        onSetColor: (name, colorKey) async {
+          final next = await _projectStore.setCategoryColor(name, colorKey);
+          if (mounted) setState(() => _projects = next);
+          return next;
         },
         onRename: (oldName, newName) async {
           final next = await _projectStore.renameCategory(oldName, newName);
@@ -170,7 +179,7 @@ class _HomeScreenState extends State<HomeScreen> {
               if (_selectedCategory == oldName) _selectedCategory = newName;
             });
           }
-          return next.allCategories;
+          return next;
         },
         onDelete: (name) async {
           final next = await _projectStore.deleteCategory(name);
@@ -180,7 +189,7 @@ class _HomeScreenState extends State<HomeScreen> {
               if (_selectedCategory == name) _selectedCategory = null;
             });
           }
-          return next.allCategories;
+          return next;
         },
       ),
     );
@@ -338,14 +347,12 @@ class _HomeScreenState extends State<HomeScreen> {
     final q = _query.trim().toLowerCase();
     final isFiltering = _selectedCategory != null || q.isNotEmpty;
 
-    // The pattern opened last (or newest) goes in the dark-green hero banner
-    // when browsing normally.
+    // The pattern opened last (or newest) always stays in the dark-green hero
+    // banner so filtering by category doesn't shift the page.
     final lastOpened = hasPatterns
         ? patterns.where((p) => p.id == _lastOpenedId).firstOrNull
         : null;
-    final heroPattern = hasPatterns && !isFiltering
-        ? (lastOpened ?? patterns.first)
-        : null;
+    final heroPattern = hasPatterns ? (lastOpened ?? patterns.first) : null;
 
     // Build shelf items: Snowman sample (live app) + user Projects + standalone patterns.
     final shelfItems = <_ShelfItem>[];
@@ -382,7 +389,9 @@ class _HomeScreenState extends State<HomeScreen> {
       // 2. Standalone patterns
       for (final p in allSaved) {
         if (_projects.projectIdFor(p.id) != null) continue;
-        if (heroPattern != null && p.id == heroPattern.id) continue;
+        if (!isFiltering && heroPattern != null && p.id == heroPattern.id) {
+          continue;
+        }
         if (!_matchesCategory(p.id)) continue;
         if (q.isNotEmpty) {
           final inName = p.name.toLowerCase().contains(q);
@@ -430,9 +439,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               ),
                               children: [
                                 if (_error != null) ...[
-                                  FadeSlideIn(
-                                    child: _SampleHeroCard(onTap: _openSample),
-                                  ),
+                                  _SampleHeroCard(onTap: _openSample),
                                   const SizedBox(height: 16),
                                   _Notice(
                                     icon: Icons.cloud_off_rounded,
@@ -440,9 +447,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     tone: Pond.rose,
                                   ),
                                 ] else if (patterns == null) ...[
-                                  FadeSlideIn(
-                                    child: _SampleHeroCard(onTap: _openSample),
-                                  ),
+                                  _SampleHeroCard(onTap: _openSample),
                                   const SizedBox(height: 24),
                                   const Padding(
                                     padding: EdgeInsets.all(28),
@@ -453,12 +458,11 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                   ),
                                 ] else if (!hasAnything) ...[
-                                  FadeSlideIn(
-                                    child: _SampleHeroCard(onTap: _openSample),
-                                  ),
+                                  _SampleHeroCard(onTap: _openSample),
                                   const SizedBox(height: 14),
                                   _CategoryFilterStrip(
                                     categories: _projects.allCategories,
+                                    colorKeyFor: _projects.colorKeyFor,
                                     selected: _selectedCategory,
                                     onSelect: (c) =>
                                         setState(() => _selectedCategory = c),
@@ -480,32 +484,24 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                     const SizedBox(height: 16),
                                   ],
-                                  const FadeSlideIn(
-                                    delay: Duration(milliseconds: 90),
-                                    child: _EmptyLibraryCard(),
-                                  ),
+                                  const _EmptyLibraryCard(),
                                 ] else ...[
                                   if (heroPattern != null) ...[
-                                    FadeSlideIn(
-                                      child: _HeroPatternCard(
-                                        pattern: heroPattern,
-                                        project: _projects.projectFor(
-                                          heroPattern.id,
-                                        ),
-                                        onTap: () => _openSaved(heroPattern.id),
+                                    _HeroPatternCard(
+                                      pattern: heroPattern,
+                                      project: _projects.projectFor(
+                                        heroPattern.id,
                                       ),
+                                      onTap: () => _openSaved(heroPattern.id),
                                     ),
                                   ] else if (!hasPatterns) ...[
-                                    FadeSlideIn(
-                                      child: _SampleHeroCard(
-                                        onTap: _openSample,
-                                      ),
-                                    ),
+                                    _SampleHeroCard(onTap: _openSample),
                                   ],
                                   const SizedBox(height: 14),
                                   // Customisable category pills + [+] button below banner
                                   _CategoryFilterStrip(
                                     categories: _projects.allCategories,
+                                    colorKeyFor: _projects.colorKeyFor,
                                     selected: _selectedCategory,
                                     onSelect: (c) =>
                                         setState(() => _selectedCategory = c),
@@ -517,7 +513,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                     const _Notice(
                                       icon: Icons.search_off_rounded,
                                       text:
-                                          'Nothing matches that filter right now.',
+                                          'Nothing matches that category right now.',
                                       tone: Pond.teal,
                                     )
                                   else if (shelfItems.isNotEmpty ||
@@ -528,6 +524,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                           ? null
                                           : widget.onOpenNew,
                                       categoryFor: _projects.categoryFor,
+                                      colorKeyFor: _projects.colorKeyFor,
                                       onOpenPattern: (p) => _openSaved(p.id),
                                       onOpenProject: (item) {
                                         if (item.isSample) {
@@ -820,8 +817,68 @@ class _ExpandingSearchBubble extends StatelessWidget {
 /// Customisable category pills directly below the hero banner (All, user
 /// categories including In progress & Done, plus a [+] container to add or
 /// edit categories).
+class _CategoryTone {
+  final Color bg;
+  final Color fg;
+  final Color border;
+  final Color solid;
+  final Color onSolid;
+
+  const _CategoryTone({
+    required this.bg,
+    required this.fg,
+    required this.border,
+    required this.solid,
+    this.onSolid = Colors.white,
+  });
+}
+
+_CategoryTone _toneForColorKey(String key) {
+  return switch (key) {
+    'moss' => _CategoryTone(
+      bg: AppColors.mossSoft,
+      fg: AppColors.moss,
+      border: AppColors.moss.withValues(alpha: 0.35),
+      solid: AppColors.moss,
+    ),
+    'rose' => _CategoryTone(
+      bg: AppColors.roseSoft,
+      fg: AppColors.rose,
+      border: AppColors.rose.withValues(alpha: 0.35),
+      solid: AppColors.rose,
+    ),
+    'beige' => _CategoryTone(
+      bg: Pond.beige,
+      fg: Pond.darkGreen,
+      border: Pond.moss.withValues(alpha: 0.45),
+      solid: Pond.darkGreen,
+      onSolid: Pond.beige,
+    ),
+    'lilac' => _CategoryTone(
+      bg: AppColors.lilacSoft,
+      fg: AppColors.lilac,
+      border: AppColors.lilac.withValues(alpha: 0.35),
+      solid: AppColors.lilac,
+    ),
+    'darkGreen' => _CategoryTone(
+      bg: Pond.darkGreen.withValues(alpha: 0.1),
+      fg: Pond.darkGreen,
+      border: Pond.darkGreen.withValues(alpha: 0.3),
+      solid: Pond.darkGreen,
+      onSolid: Pond.beige,
+    ),
+    _ => _CategoryTone(
+      bg: Pond.teal.withValues(alpha: 0.11),
+      fg: Pond.teal,
+      border: Pond.teal.withValues(alpha: 0.32),
+      solid: Pond.teal,
+    ),
+  };
+}
+
 class _CategoryFilterStrip extends StatelessWidget {
   final List<String> categories;
+  final String Function(String category) colorKeyFor;
   final String? selected;
   final ValueChanged<String?> onSelect;
   final VoidCallback onManageCategories;
@@ -829,6 +886,7 @@ class _CategoryFilterStrip extends StatelessWidget {
 
   const _CategoryFilterStrip({
     required this.categories,
+    required this.colorKeyFor,
     required this.selected,
     required this.onSelect,
     required this.onManageCategories,
@@ -853,6 +911,7 @@ class _CategoryFilterStrip extends StatelessWidget {
               child: _FilterPill(
                 label: cat,
                 selected: selected == cat,
+                tone: _toneForColorKey(colorKeyFor(cat)),
                 onTap: () => onSelect(selected == cat ? null : cat),
               ),
             ),
@@ -862,13 +921,10 @@ class _CategoryFilterStrip extends StatelessWidget {
             child: Tooltip(
               message: 'Add or edit categories',
               child: Material(
-                color: Pond.beige,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(999),
-                  side: BorderSide(
-                    color: Pond.moss.withValues(alpha: 0.45),
-                    width: 1.5,
-                  ),
+                color: Colors.white,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(999)),
+                  side: BorderSide(color: _cardEdge, width: 1.5),
                 ),
                 child: InkWell(
                   borderRadius: BorderRadius.circular(999),
@@ -895,41 +951,49 @@ class _CategoryFilterStrip extends StatelessWidget {
 class _FilterPill extends StatelessWidget {
   final String label;
   final bool selected;
+  final _CategoryTone? tone;
   final VoidCallback onTap;
   const _FilterPill({
     required this.label,
     required this.selected,
+    this.tone,
     required this.onTap,
   });
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    selected: selected,
-    child: GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? Pond.teal : Colors.white,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: selected ? Pond.teal : _cardEdge,
-            width: 1.5,
+  Widget build(BuildContext context) {
+    final bg = selected ? (tone?.solid ?? Pond.teal) : Colors.white;
+    final border = selected
+        ? (tone?.solid ?? Pond.teal)
+        : (tone?.fg.withValues(alpha: 0.65) ?? _cardEdge);
+    final fg = selected
+        ? (tone?.onSolid ?? Colors.white)
+        : (tone?.fg ?? Pond.darkGreen);
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: border, width: 1.5),
           ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12.5,
-            fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
-            color: selected ? Colors.white : Pond.darkGreen,
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
+              color: fg,
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Dark-green Craft Bench hero banner for the most recent pattern.
@@ -1239,6 +1303,7 @@ class _ShelfGrid extends StatelessWidget {
   final List<_ShelfItem> items;
   final VoidCallback? onOpenNew;
   final String Function(String itemId) categoryFor;
+  final String Function(String category) colorKeyFor;
   final ValueChanged<PatternSummary> onOpenPattern;
   final ValueChanged<_ShelfProjectItem> onOpenProject;
   final void Function(String itemId, String title) onPickCategory;
@@ -1248,14 +1313,15 @@ class _ShelfGrid extends StatelessWidget {
     required this.items,
     this.onOpenNew,
     required this.categoryFor,
+    required this.colorKeyFor,
     required this.onOpenPattern,
     required this.onOpenProject,
     required this.onPickCategory,
     required this.onAssignProject,
   });
 
-  Widget _buildTile(_ShelfItem item, int index) {
-    final child = switch (item) {
+  Widget _buildTile(_ShelfItem item) {
+    return switch (item) {
       _ShelfProjectItem(:final project, :final pieces) => _LibraryCard(
         title: project.name,
         subtitle: pieces.length == 1
@@ -1265,6 +1331,7 @@ class _ShelfGrid extends StatelessWidget {
         stackLayers: pieces.length <= 1 ? 1 : pieces.length.clamp(2, 4),
         previewSeed: project.id.hashCode,
         categoryLabel: categoryFor(project.id),
+        categoryTone: _toneForColorKey(colorKeyFor(categoryFor(project.id))),
         onTap: () => onOpenProject(item),
         onTapCategory: () => onPickCategory(project.id, project.name),
       ),
@@ -1276,6 +1343,7 @@ class _ShelfGrid extends StatelessWidget {
         stackLayers: 1,
         previewSeed: pattern.id.hashCode,
         categoryLabel: categoryFor(pattern.id),
+        categoryTone: _toneForColorKey(colorKeyFor(categoryFor(pattern.id))),
         onTap: () => onOpenPattern(pattern),
         onLongPress: () => onAssignProject(pattern),
         onTapCategory: () => onPickCategory(
@@ -1284,17 +1352,13 @@ class _ShelfGrid extends StatelessWidget {
         ),
       ),
     };
-    return FadeSlideIn(
-      delay: Duration(milliseconds: 70 + 30 * index.clamp(0, 8)),
-      child: child,
-    );
   }
 
   @override
   Widget build(BuildContext context) {
     final tiles = <Widget>[
       if (onOpenNew != null) _NewLibraryTile(onTap: onOpenNew!),
-      for (var i = 0; i < items.length; i++) _buildTile(items[i], i),
+      for (final item in items) _buildTile(item),
     ];
     final rows = <Widget>[];
     for (var i = 0; i < tiles.length; i += 2) {
@@ -1318,8 +1382,9 @@ class _ShelfGrid extends StatelessWidget {
   }
 }
 
-/// First tile in the Pattern Library grid (to the left of the first project):
-/// dashed rounded card with a centered "+" button to start a pattern/project.
+/// First tile in the Pattern Library grid (Variation 1: Warm Lily-Pond Beige):
+/// pops softly off the off-white knitted background with no outline and sharp
+/// paper-sheet corners matching the project stacks beside it.
 class _NewLibraryTile extends StatelessWidget {
   final VoidCallback onTap;
 
@@ -1330,56 +1395,56 @@ class _NewLibraryTile extends StatelessWidget {
     return Squish(
       child: Tooltip(
         message: 'New',
-        child: CustomPaint(
-          painter: _DashedRRectPainter(
-            color: Pond.darkGreen.withValues(alpha: 0.24),
-            radius: 20,
-          ),
-          child: Material(
-            color: Colors.white.withValues(alpha: 0.65),
+        child: Material(
+          color: Pond.beige,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: onTap,
-              child: SizedBox(
-                height: 164,
-                width: double.infinity,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      width: 46,
-                      height: 46,
-                      decoration: const BoxDecoration(
-                        color: Pond.darkGreen,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.add_rounded,
-                        color: Pond.beige,
-                        size: 26,
-                      ),
+            side: BorderSide(
+              color: Pond.moss.withValues(alpha: 0.45),
+              width: 1.5,
+            ),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(20),
+            onTap: onTap,
+            child: SizedBox(
+              height: 164,
+              width: double.infinity,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: const BoxDecoration(
+                      color: Pond.darkGreen,
+                      shape: BoxShape.circle,
                     ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'New',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: Pond.darkGreen,
-                      ),
+                    child: const Icon(
+                      Icons.add_rounded,
+                      color: Pond.beige,
+                      size: 26,
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Pattern or project',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: Pond.darkGreen.withValues(alpha: 0.56),
-                      ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'New',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                      color: Pond.darkGreen,
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Pattern or project',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: Pond.darkGreen.withValues(alpha: 0.62),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -1387,42 +1452,6 @@ class _NewLibraryTile extends StatelessWidget {
       ),
     );
   }
-}
-
-class _DashedRRectPainter extends CustomPainter {
-  final Color color;
-  final double radius;
-
-  const _DashedRRectPainter({required this.color, required this.radius});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rrect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0.75, 0.75, size.width - 1.5, size.height - 1.5),
-      Radius.circular(radius),
-    );
-    final path = Path()..addRRect(rrect);
-    final paint = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round;
-
-    const dashLength = 7.0;
-    const gapLength = 5.0;
-    for (final metric in path.computeMetrics()) {
-      var dist = 0.0;
-      while (dist < metric.length) {
-        final next = math.min(dist + dashLength, metric.length);
-        canvas.drawPath(metric.extractPath(dist, next), paint);
-        dist += dashLength + gapLength;
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _DashedRRectPainter old) =>
-      old.color != color || old.radius != radius;
 }
 
 /// Library card matching Chloe's sketch:
@@ -1436,6 +1465,7 @@ class _LibraryCard extends StatelessWidget {
   final int stackLayers; // 1 = flat, 2..4 = stacked layers
   final int previewSeed;
   final String categoryLabel;
+  final _CategoryTone categoryTone;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final VoidCallback onTapCategory;
@@ -1446,6 +1476,7 @@ class _LibraryCard extends StatelessWidget {
     required this.stackLayers,
     required this.previewSeed,
     required this.categoryLabel,
+    required this.categoryTone,
     required this.onTap,
     this.onLongPress,
     required this.onTapCategory,
@@ -1456,17 +1487,13 @@ class _LibraryCard extends StatelessWidget {
     final extraLayers = (stackLayers - 1).clamp(0, 3);
     const layerStepY = 5.0;
     const layerStepX = 5.0;
-    final isDone = categoryLabel == defaultDoneCategory;
-    final isCustom =
-        categoryLabel.isNotEmpty &&
-        categoryLabel != defaultInProgressCategory &&
-        !isDone;
 
     return Squish(
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          // Draw back-to-front stack layers so layer count = piece count.
+          // Draw back-to-front crisp white paper stack sheets with soft drop
+          // shadows instead of outlines.
           for (var i = extraLayers; i >= 1; i--)
             Positioned(
               top: (extraLayers - i) * layerStepY,
@@ -1475,55 +1502,51 @@ class _LibraryCard extends StatelessWidget {
               height: 24,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: i == extraLayers
-                      ? Pond.beige
-                      : i == extraLayers - 1
-                      ? Pond.paper
-                      : Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: i == extraLayers
-                        ? Pond.moss.withValues(alpha: 0.48)
-                        : _cardEdge,
-                    width: 1.4,
-                  ),
+                  color: Colors.white,
+                  boxShadow: [
+                    BoxShadow(
+                      color: Pond.darkGreen.withValues(alpha: 0.1),
+                      blurRadius: 5,
+                      offset: const Offset(0, 1),
+                    ),
+                  ],
                 ),
               ),
             ),
-          // Front card
+          // Front paper sheet (sharp corners + subtle drop shadow, no outline)
           Padding(
             padding: EdgeInsets.only(top: extraLayers * layerStepY),
-            child: Material(
-              color: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(20),
-                side: const BorderSide(color: _cardEdge, width: 1.5),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.white,
+                boxShadow: [
+                  BoxShadow(
+                    color: Pond.darkGreen.withValues(alpha: 0.11),
+                    blurRadius: 10,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
               ),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: onTap,
-                onLongPress: onLongPress,
-                child: Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // 3D-style preview window
-                      Container(
-                        height: 98,
-                        width: double.infinity,
-                        decoration: BoxDecoration(
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  onTap: onTap,
+                  onLongPress: onLongPress,
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // 3D-style preview window
+                        Container(
+                          height: 98,
+                          width: double.infinity,
                           color: Pond.paper,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: Pond.darkGreen.withValues(alpha: 0.06),
+                          child: _Shaded3DPreview(
+                            seed: previewSeed,
+                            onDark: false,
                           ),
                         ),
-                        child: _Shaded3DPreview(
-                          seed: previewSeed,
-                          onDark: false,
-                        ),
-                      ),
                       const SizedBox(height: 10),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
@@ -1573,22 +1596,10 @@ class _LibraryCard extends StatelessWidget {
                                     vertical: 3,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: isDone
-                                        ? AppColors.mossSoft
-                                        : isCustom
-                                        ? AppColors.lilacSoft
-                                        : Pond.beige,
+                                    color: categoryTone.bg,
                                     borderRadius: BorderRadius.circular(999),
                                     border: Border.all(
-                                      color: isDone
-                                          ? AppColors.moss.withValues(
-                                              alpha: 0.35,
-                                            )
-                                          : isCustom
-                                          ? AppColors.lilac.withValues(
-                                              alpha: 0.35,
-                                            )
-                                          : Pond.moss.withValues(alpha: 0.4),
+                                      color: categoryTone.border,
                                     ),
                                   ),
                                   child: Text(
@@ -1598,11 +1609,7 @@ class _LibraryCard extends StatelessWidget {
                                     style: TextStyle(
                                       fontSize: 10,
                                       fontWeight: FontWeight.w800,
-                                      color: isDone
-                                          ? AppColors.moss
-                                          : isCustom
-                                          ? AppColors.lilac
-                                          : Pond.darkGreen,
+                                      color: categoryTone.fg,
                                     ),
                                   ),
                                 ),
@@ -1616,6 +1623,7 @@ class _LibraryCard extends StatelessWidget {
                 ),
               ),
             ),
+            ),
           ),
         ],
       ),
@@ -1624,14 +1632,16 @@ class _LibraryCard extends StatelessWidget {
 }
 
 class _ManageCategoriesSheet extends StatefulWidget {
-  final List<String> initialCategories;
-  final Future<List<String>> Function(String name) onAdd;
-  final Future<List<String>> Function(String oldName, String newName) onRename;
-  final Future<List<String>> Function(String name) onDelete;
+  final ProjectState initialState;
+  final Future<ProjectState> Function(String name, String colorKey) onAdd;
+  final Future<ProjectState> Function(String name, String colorKey) onSetColor;
+  final Future<ProjectState> Function(String oldName, String newName) onRename;
+  final Future<ProjectState> Function(String name) onDelete;
 
   const _ManageCategoriesSheet({
-    required this.initialCategories,
+    required this.initialState,
     required this.onAdd,
+    required this.onSetColor,
     required this.onRename,
     required this.onDelete,
   });
@@ -1642,7 +1652,9 @@ class _ManageCategoriesSheet extends StatefulWidget {
 
 class _ManageCategoriesSheetState extends State<_ManageCategoriesSheet> {
   final _controller = TextEditingController();
-  late List<String> _custom = List.of(widget.initialCategories);
+  late ProjectState _state = widget.initialState;
+  String _newColorKey = 'teal';
+  String? _pickingColorFor;
 
   @override
   void dispose() {
@@ -1653,10 +1665,19 @@ class _ManageCategoriesSheetState extends State<_ManageCategoriesSheet> {
   Future<void> _add() async {
     final trimmed = _controller.text.trim();
     if (trimmed.isEmpty) return;
-    final next = await widget.onAdd(trimmed);
+    final next = await widget.onAdd(trimmed, _newColorKey);
     if (!mounted) return;
     _controller.clear();
-    setState(() => _custom = List.of(next));
+    setState(() => _state = next);
+  }
+
+  Future<void> _pickColor(String category, String colorKey) async {
+    final next = await widget.onSetColor(category, colorKey);
+    if (!mounted) return;
+    setState(() {
+      _state = next;
+      _pickingColorFor = null;
+    });
   }
 
   Future<void> _rename(String oldName) async {
@@ -1709,17 +1730,60 @@ class _ManageCategoriesSheetState extends State<_ManageCategoriesSheet> {
       return;
     }
     final next = await widget.onRename(oldName, updatedName);
-    if (mounted) setState(() => _custom = List.of(next));
+    if (mounted) setState(() => _state = next);
   }
 
   Future<void> _delete(String name) async {
     final next = await widget.onDelete(name);
-    if (mounted) setState(() => _custom = List.of(next));
+    if (mounted) {
+      setState(() {
+        _state = next;
+        if (_pickingColorFor == name) _pickingColorFor = null;
+      });
+    }
+  }
+
+  Widget _swatchRow({
+    required String selectedKey,
+    required ValueChanged<String> onSelect,
+  }) {
+    return Row(
+      children: [
+        for (final key in categoryColorKeys) ...[
+          GestureDetector(
+            onTap: () => onSelect(key),
+            child: Container(
+              width: 26,
+              height: 26,
+              margin: const EdgeInsets.only(right: 10),
+              decoration: BoxDecoration(
+                color: key == 'beige' ? Pond.beige : _toneForColorKey(key).solid,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selectedKey == key
+                      ? Pond.darkGreen
+                      : Pond.darkGreen.withValues(alpha: 0.2),
+                  width: selectedKey == key ? 2.4 : 1.2,
+                ),
+              ),
+              child: selectedKey == key
+                  ? Icon(
+                      Icons.check_rounded,
+                      size: 14,
+                      color: key == 'beige' ? Pond.darkGreen : Colors.white,
+                    )
+                  : null,
+            ),
+          ),
+        ],
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    final cats = _state.allCategories;
     return SafeArea(
       child: Padding(
         padding: EdgeInsets.fromLTRB(20, 0, 20, 16 + bottomInset),
@@ -1786,8 +1850,13 @@ class _ManageCategoriesSheetState extends State<_ManageCategoriesSheet> {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              _swatchRow(
+                selectedKey: _newColorKey,
+                onSelect: (k) => setState(() => _newColorKey = k),
+              ),
               const SizedBox(height: 16),
-              if (_custom.isEmpty)
+              if (cats.isEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Text(
@@ -1799,54 +1868,98 @@ class _ManageCategoriesSheetState extends State<_ManageCategoriesSheet> {
                     ),
                   ),
                 ),
-              for (final cat in _custom)
+              for (final cat in cats) ...[
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Container(
-                    padding: const EdgeInsets.fromLTRB(14, 4, 6, 4),
+                    padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(color: _cardEdge, width: 1.5),
                     ),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Text(
-                            cat,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 14.5,
-                              fontWeight: FontWeight.w800,
-                              color: Pond.darkGreen,
+                        Row(
+                          children: [
+                            Tooltip(
+                              message: 'Change colour',
+                              child: GestureDetector(
+                                onTap: () => setState(() {
+                                  _pickingColorFor =
+                                      _pickingColorFor == cat ? null : cat;
+                                }),
+                                child: Container(
+                                  width: 22,
+                                  height: 22,
+                                  decoration: BoxDecoration(
+                                    color: _state.colorKeyFor(cat) == 'beige'
+                                        ? Pond.beige
+                                        : _toneForColorKey(
+                                            _state.colorKeyFor(cat),
+                                          ).solid,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Pond.darkGreen.withValues(
+                                        alpha: 0.25,
+                                      ),
+                                      width: 1.3,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                cat,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Pond.darkGreen,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Rename',
+                              visualDensity: VisualDensity.compact,
+                              icon: Icon(
+                                Icons.edit_outlined,
+                                size: 18,
+                                color: Pond.darkGreen.withValues(alpha: 0.7),
+                              ),
+                              onPressed: () => _rename(cat),
+                            ),
+                            IconButton(
+                              tooltip: 'Delete',
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                size: 18,
+                                color: Color(0xFFB0605A),
+                              ),
+                              onPressed: () => _delete(cat),
+                            ),
+                          ],
+                        ),
+                        if (_pickingColorFor == cat) ...[
+                          const SizedBox(height: 8),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: _swatchRow(
+                              selectedKey: _state.colorKeyFor(cat),
+                              onSelect: (k) => _pickColor(cat, k),
                             ),
                           ),
-                        ),
-                        IconButton(
-                          tooltip: 'Rename',
-                          visualDensity: VisualDensity.compact,
-                          icon: Icon(
-                            Icons.edit_outlined,
-                            size: 18,
-                            color: Pond.darkGreen.withValues(alpha: 0.7),
-                          ),
-                          onPressed: () => _rename(cat),
-                        ),
-                        IconButton(
-                          tooltip: 'Delete',
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(
-                            Icons.delete_outline_rounded,
-                            size: 18,
-                            color: Color(0xFFB0605A),
-                          ),
-                          onPressed: () => _delete(cat),
-                        ),
+                        ],
                       ],
                     ),
                   ),
                 ),
+              ],
             ],
           ),
         ),
@@ -2462,8 +2575,10 @@ class _NewPatternDialog extends StatefulWidget {
 
 class _NewPatternDialogState extends State<_NewPatternDialog> {
   final _name = TextEditingController();
-  final _hook = TextEditingController(text: '3.5');
-  String _yarn = 'worsted';
+  late final _hook = TextEditingController(
+    text: AppSettings.defaultHookMm.value.toString(),
+  );
+  late String _yarn = AppSettings.defaultYarnWeight.value;
   String? _problem;
 
   @override

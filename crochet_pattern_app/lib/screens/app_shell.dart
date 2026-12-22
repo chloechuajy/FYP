@@ -191,6 +191,8 @@ class _AppShellState extends State<AppShell> {
               user: _user,
               onReplayIntro: _replayIntro,
               onSignOut: _signOut,
+              loadPatterns: widget.loadPatterns,
+              changes: _changes,
             ),
           ],
         ),
@@ -212,7 +214,7 @@ class _AppShellState extends State<AppShell> {
           BubbleNavItem(
             icon: Icons.person_outline_rounded,
             selectedIcon: Icons.person_rounded,
-            label: 'You',
+            label: 'Profile',
           ),
         ],
       ),

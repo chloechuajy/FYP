@@ -121,9 +121,9 @@ void main() {
       expect(findText('Pattern Library'), findsOneWidget);
     });
 
-    testWidgets('You opens the stitch guide and back again', (tester) async {
+    testWidgets('Profile opens the stitch guide and back again', (tester) async {
       await openShell(tester);
-      await tester.tap(find.text('You'));
+      await tester.tap(find.text('Profile'));
       await tester.pumpAndSettle();
       await tester.tap(findText('Stitch guide'));
       await tester.pumpAndSettle();
@@ -137,11 +137,15 @@ void main() {
       expect(findText('Pattern Library'), findsOneWidget);
     });
 
-    testWidgets('You shows a guest and offers sign out', (tester) async {
+    testWidgets('Profile shows a guest, defaults, and offers sign out', (
+      tester,
+    ) async {
       await openShell(tester);
-      await tester.tap(find.text('You'));
+      await tester.tap(find.text('Profile'));
       await tester.pumpAndSettle();
       expect(findText('Guest'), findsOneWidget);
+      expect(findText('Default hook'), findsOneWidget);
+      expect(findText('Default yarn'), findsOneWidget);
       expect(findText('Sign out'), findsOneWidget);
     });
 

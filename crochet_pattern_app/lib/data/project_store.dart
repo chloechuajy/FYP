@@ -13,6 +13,16 @@ const defaultCategories = <String>[
   defaultDoneCategory,
 ];
 
+/// Palette keys available for library category colours.
+const categoryColorKeys = <String>[
+  'moss',
+  'teal',
+  'rose',
+  'beige',
+  'lilac',
+  'darkGreen',
+];
+
 class AmigurumiProject {
   final String id;
   final String name;
@@ -40,14 +50,27 @@ class ProjectState {
   /// Maps itemId (projectId or patternId) -> category name.
   final Map<String, String> itemCategories;
 
+  /// Maps category name -> colour key from [categoryColorKeys].
+  final Map<String, String> categoryColors;
+
   const ProjectState({
     this.projects = const [],
     this.assignments = const {},
     this.categories = defaultCategories,
     this.itemCategories = const {},
+    this.categoryColors = const {},
   });
 
   List<String> get allCategories => categories;
+
+  /// Returns the chosen colour key for [category], with sensible defaults.
+  String colorKeyFor(String category) {
+    final saved = categoryColors[category];
+    if (saved != null && categoryColorKeys.contains(saved)) return saved;
+    if (category == defaultDoneCategory) return 'moss';
+    if (category == defaultInProgressCategory) return 'beige';
+    return 'teal';
+  }
 
   /// Returns the item's assigned category, falling back to the first available
   /// category (or empty string if all categories were deleted).
@@ -90,6 +113,7 @@ class ProjectStore {
   static const _assignmentsKey = 'frogless_project_assignments_v1';
   static const _statusesKey = 'frogless_item_statuses_v1';
   static const _categoriesKey = 'frogless_categories_v2';
+  static const _categoryColorsKey = 'frogless_category_colors_v1';
   static const _legacyCustomCategoriesKey = 'frogless_custom_categories_v1';
 
   Future<ProjectState> load() async {
@@ -98,6 +122,7 @@ class ProjectStore {
     final rawAssign = prefs.getString(_assignmentsKey);
     final rawStatuses = prefs.getString(_statusesKey);
     final rawCatsV2 = prefs.getString(_categoriesKey);
+    final rawCatColors = prefs.getString(_categoryColorsKey);
     final rawLegacyCats = prefs.getString(_legacyCustomCategoriesKey);
 
     final projects = <AmigurumiProject>[];
@@ -171,11 +196,22 @@ class ProjectStore {
       } catch (_) {}
     }
 
+    final categoryColors = <String, String>{};
+    if (rawCatColors != null && rawCatColors.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawCatColors) as Map<String, dynamic>;
+        for (final e in decoded.entries) {
+          if (e.value is String) categoryColors[e.key] = e.value as String;
+        }
+      } catch (_) {}
+    }
+
     return ProjectState(
       projects: projects,
       assignments: assignments,
       categories: categories,
       itemCategories: itemCategories,
+      categoryColors: categoryColors,
     );
   }
 
@@ -192,6 +228,7 @@ class ProjectStore {
       assignments: current.assignments,
       categories: current.categories,
       itemCategories: current.itemCategories,
+      categoryColors: current.categoryColors,
     );
     await _save(updated);
     return updated;
@@ -208,6 +245,7 @@ class ProjectStore {
       ),
       categories: current.categories,
       itemCategories: nextCats,
+      categoryColors: current.categoryColors,
     );
     await _save(updated);
     return updated;
@@ -229,12 +267,13 @@ class ProjectStore {
       assignments: next,
       categories: current.categories,
       itemCategories: current.itemCategories,
+      categoryColors: current.categoryColors,
     );
     await _save(updated);
     return updated;
   }
 
-  Future<ProjectState> addCategory(String name) async {
+  Future<ProjectState> addCategory(String name, {String? colorKey}) async {
     final current = await load();
     final trimmed = name.trim();
     if (trimmed.isEmpty) return current;
@@ -242,11 +281,32 @@ class ProjectStore {
       (c) => c.toLowerCase() == trimmed.toLowerCase(),
     );
     if (exists) return current;
+    final nextColors = Map<String, String>.from(current.categoryColors);
+    if (colorKey != null && categoryColorKeys.contains(colorKey)) {
+      nextColors[trimmed] = colorKey;
+    }
     final updated = ProjectState(
       projects: current.projects,
       assignments: current.assignments,
       categories: [...current.categories, trimmed],
       itemCategories: current.itemCategories,
+      categoryColors: nextColors,
+    );
+    await _save(updated);
+    return updated;
+  }
+
+  Future<ProjectState> setCategoryColor(String name, String colorKey) async {
+    final current = await load();
+    if (!categoryColorKeys.contains(colorKey)) return current;
+    final nextColors = Map<String, String>.from(current.categoryColors)
+      ..[name] = colorKey;
+    final updated = ProjectState(
+      projects: current.projects,
+      assignments: current.assignments,
+      categories: current.categories,
+      itemCategories: current.itemCategories,
+      categoryColors: nextColors,
     );
     await _save(updated);
     return updated;
@@ -267,11 +327,16 @@ class ProjectStore {
       for (final e in current.itemCategories.entries)
         e.key: e.value == oldName ? trimmed : e.value,
     };
+    final nextColors = Map<String, String>.from(current.categoryColors);
+    if (nextColors.containsKey(oldName)) {
+      nextColors[trimmed] = nextColors.remove(oldName)!;
+    }
     final updated = ProjectState(
       projects: current.projects,
       assignments: current.assignments,
       categories: nextCats,
       itemCategories: nextItems,
+      categoryColors: nextColors,
     );
     await _save(updated);
     return updated;
@@ -281,11 +346,14 @@ class ProjectStore {
     final current = await load();
     final nextItems = Map<String, String>.from(current.itemCategories)
       ..removeWhere((_, v) => v == name);
+    final nextColors = Map<String, String>.from(current.categoryColors)
+      ..remove(name);
     final updated = ProjectState(
       projects: current.projects,
       assignments: current.assignments,
       categories: current.categories.where((c) => c != name).toList(),
       itemCategories: nextItems,
+      categoryColors: nextColors,
     );
     await _save(updated);
     return updated;
@@ -300,6 +368,7 @@ class ProjectStore {
       assignments: current.assignments,
       categories: current.categories,
       itemCategories: next,
+      categoryColors: current.categoryColors,
     );
     await _save(updated);
     return updated;
@@ -314,5 +383,9 @@ class ProjectStore {
     await prefs.setString(_assignmentsKey, jsonEncode(state.assignments));
     await prefs.setString(_categoriesKey, jsonEncode(state.categories));
     await prefs.setString(_statusesKey, jsonEncode(state.itemCategories));
+    await prefs.setString(
+      _categoryColorsKey,
+      jsonEncode(state.categoryColors),
+    );
   }
 }
