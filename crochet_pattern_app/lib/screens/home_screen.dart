@@ -314,6 +314,12 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() => _projects = next);
   }
 
+  Future<void> _togglePin(String itemId) async {
+    final next = await _projectStore.togglePin(itemId);
+    if (!mounted) return;
+    setState(() => _projects = next);
+  }
+
   bool _matchesCategory(String itemId) {
     if (_selectedCategory == null) return true;
     return _projects.categoryFor(itemId) == _selectedCategory;
@@ -386,12 +392,9 @@ class _HomeScreenState extends State<HomeScreen> {
         shelfItems.add(_ShelfProjectItem(project: project, pieces: pieces));
       }
 
-      // 2. Standalone patterns
+      // 2. Standalone patterns (always shown in All as well as in the banner)
       for (final p in allSaved) {
         if (_projects.projectIdFor(p.id) != null) continue;
-        if (!isFiltering && heroPattern != null && p.id == heroPattern.id) {
-          continue;
-        }
         if (!_matchesCategory(p.id)) continue;
         if (q.isNotEmpty) {
           final inName = p.name.toLowerCase().contains(q);
@@ -402,6 +405,25 @@ class _HomeScreenState extends State<HomeScreen> {
         }
         shelfItems.add(_ShelfPatternItem(pattern: p));
       }
+
+      // Pinned projects and patterns float to the top, preserving relative order.
+      final pinned = <_ShelfItem>[];
+      final unpinned = <_ShelfItem>[];
+      for (final item in shelfItems) {
+        final id = switch (item) {
+          _ShelfProjectItem(:final project) => project.id,
+          _ShelfPatternItem(:final pattern) => pattern.id,
+        };
+        if (_projects.isPinned(id)) {
+          pinned.add(item);
+        } else {
+          unpinned.add(item);
+        }
+      }
+      shelfItems
+        ..clear()
+        ..addAll(pinned)
+        ..addAll(unpinned);
     }
 
     // The app shell paints the paper behind every tab.
@@ -525,10 +547,12 @@ class _HomeScreenState extends State<HomeScreen> {
                                           : widget.onOpenNew,
                                       categoryFor: _projects.categoryFor,
                                       colorKeyFor: _projects.colorKeyFor,
+                                      isPinned: _projects.isPinned,
+                                      onTogglePin: _togglePin,
                                       onOpenPattern: (p) => _openSaved(p.id),
-                                      onOpenProject: (item) {
+                                      onOpenProject: (item) async {
                                         if (item.isSample) {
-                                          Navigator.of(context).push(
+                                          await Navigator.of(context).push(
                                             MaterialPageRoute<void>(
                                               builder: (_) => ProjectScreen(
                                                 project: item.project,
@@ -539,14 +563,24 @@ class _HomeScreenState extends State<HomeScreen> {
                                                     for (final p in item.pieces)
                                                       p.id: item.project.id,
                                                   },
+                                                  categories:
+                                                      _projects.categories,
+                                                  itemCategories:
+                                                      _projects.itemCategories,
+                                                  categoryColors:
+                                                      _projects.categoryColors,
+                                                  pinnedIds:
+                                                      _projects.pinnedIds,
                                                 ),
                                                 loadPatterns: () async =>
                                                     item.pieces,
+                                                isSample: true,
                                               ),
                                             ),
                                           );
+                                          if (mounted) _refresh();
                                         } else {
-                                          _openProject(item.project);
+                                          await _openProject(item.project);
                                         }
                                       },
                                       onPickCategory: _pickCategory,
@@ -1304,6 +1338,8 @@ class _ShelfGrid extends StatelessWidget {
   final VoidCallback? onOpenNew;
   final String Function(String itemId) categoryFor;
   final String Function(String category) colorKeyFor;
+  final bool Function(String itemId) isPinned;
+  final ValueChanged<String> onTogglePin;
   final ValueChanged<PatternSummary> onOpenPattern;
   final ValueChanged<_ShelfProjectItem> onOpenProject;
   final void Function(String itemId, String title) onPickCategory;
@@ -1314,6 +1350,8 @@ class _ShelfGrid extends StatelessWidget {
     this.onOpenNew,
     required this.categoryFor,
     required this.colorKeyFor,
+    required this.isPinned,
+    required this.onTogglePin,
     required this.onOpenPattern,
     required this.onOpenProject,
     required this.onPickCategory,
@@ -1332,6 +1370,8 @@ class _ShelfGrid extends StatelessWidget {
         previewSeed: project.id.hashCode,
         categoryLabel: categoryFor(project.id),
         categoryTone: _toneForColorKey(colorKeyFor(categoryFor(project.id))),
+        pinned: isPinned(project.id),
+        onTogglePin: () => onTogglePin(project.id),
         onTap: () => onOpenProject(item),
         onTapCategory: () => onPickCategory(project.id, project.name),
       ),
@@ -1344,6 +1384,8 @@ class _ShelfGrid extends StatelessWidget {
         previewSeed: pattern.id.hashCode,
         categoryLabel: categoryFor(pattern.id),
         categoryTone: _toneForColorKey(colorKeyFor(categoryFor(pattern.id))),
+        pinned: isPinned(pattern.id),
+        onTogglePin: () => onTogglePin(pattern.id),
         onTap: () => onOpenPattern(pattern),
         onLongPress: () => onAssignProject(pattern),
         onTapCategory: () => onPickCategory(
@@ -1466,6 +1508,8 @@ class _LibraryCard extends StatelessWidget {
   final int previewSeed;
   final String categoryLabel;
   final _CategoryTone categoryTone;
+  final bool pinned;
+  final VoidCallback onTogglePin;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
   final VoidCallback onTapCategory;
@@ -1477,6 +1521,8 @@ class _LibraryCard extends StatelessWidget {
     required this.previewSeed,
     required this.categoryLabel,
     required this.categoryTone,
+    required this.pinned,
+    required this.onTogglePin,
     required this.onTap,
     this.onLongPress,
     required this.onTapCategory,
@@ -1537,14 +1583,60 @@ class _LibraryCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // 3D-style preview window
+                        // 3D-style preview window with top-right pin button
                         Container(
                           height: 98,
                           width: double.infinity,
                           color: Pond.paper,
-                          child: _Shaded3DPreview(
-                            seed: previewSeed,
-                            onDark: false,
+                          child: Stack(
+                            children: [
+                              Positioned.fill(
+                                child: _Shaded3DPreview(
+                                  seed: previewSeed,
+                                  onDark: false,
+                                ),
+                              ),
+                              Positioned(
+                                top: 6,
+                                right: 6,
+                                child: Tooltip(
+                                  message: pinned ? 'Unpin' : 'Pin to top',
+                                  child: GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: onTogglePin,
+                                    child: Container(
+                                      width: 26,
+                                      height: 26,
+                                      decoration: BoxDecoration(
+                                        color: pinned
+                                            ? Pond.darkGreen
+                                            : Colors.white.withValues(
+                                                alpha: 0.78,
+                                              ),
+                                        shape: BoxShape.circle,
+                                        border: pinned
+                                            ? null
+                                            : Border.all(
+                                                color: Pond.darkGreen
+                                                    .withValues(alpha: 0.12),
+                                              ),
+                                      ),
+                                      child: Icon(
+                                        pinned
+                                            ? Icons.push_pin_rounded
+                                            : Icons.push_pin_outlined,
+                                        size: 13.5,
+                                        color: pinned
+                                            ? Pond.beige
+                                            : Pond.darkGreen.withValues(
+                                                alpha: 0.55,
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       const SizedBox(height: 10),
@@ -2308,31 +2400,170 @@ class _Notice extends StatelessWidget {
   );
 }
 
-/// Asks for a project name and creates an amigurumi project in [ProjectStore].
+typedef _ProjectFormResult = ({
+  String name,
+  String? category,
+  double? hookSizeMm,
+  String? yarnWeightCategory,
+  bool pinned,
+});
+
+/// Asks for a project name, category, default hook & yarn, and optional pin,
+/// then creates an amigurumi project in [ProjectStore].
 Future<AmigurumiProject?> createNewProject(BuildContext context) async {
-  final name = await showDialog<String>(
+  final store = ProjectStore();
+  final state = await store.load();
+  if (!context.mounted) return null;
+  final result = await showDialog<_ProjectFormResult>(
     context: context,
-    builder: (_) => const _NewProjectDialog(),
+    builder: (_) => _ProjectFormDialog(
+      title: 'New amigurumi project',
+      submitLabel: 'Create',
+      categories: state.allCategories,
+      initialCategory: state.allCategories.isNotEmpty
+          ? state.allCategories.first
+          : null,
+      initialHookMm: AppSettings.defaultHookMm.value,
+      initialYarnWeight: AppSettings.defaultYarnWeight.value,
+      initialPinned: false,
+    ),
   );
-  if (name == null || name.trim().isEmpty) return null;
-  final next = await ProjectStore().createProject(name);
+  if (result == null || result.name.trim().isEmpty) return null;
+  final next = await store.createProject(
+    result.name,
+    category: result.category,
+    hookSizeMm: result.hookSizeMm,
+    yarnWeightCategory: result.yarnWeightCategory,
+    pinned: result.pinned,
+  );
   return next.projects.isNotEmpty ? next.projects.last : null;
 }
 
-class _NewProjectDialog extends StatefulWidget {
-  const _NewProjectDialog();
-
-  @override
-  State<_NewProjectDialog> createState() => _NewProjectDialogState();
+/// Opens the project editor dialog to update name, category, default hook &
+/// yarn, and pin status of an existing [AmigurumiProject].
+Future<ProjectState?> editProjectDialog(
+  BuildContext context, {
+  required AmigurumiProject project,
+  required ProjectState state,
+}) async {
+  final result = await showDialog<_ProjectFormResult>(
+    context: context,
+    builder: (_) => _ProjectFormDialog(
+      title: 'Edit project',
+      submitLabel: 'Save',
+      categories: state.allCategories,
+      initialName: project.name,
+      initialCategory: state.categoryFor(project.id),
+      initialHookMm: project.hookSizeMm ?? AppSettings.defaultHookMm.value,
+      initialYarnWeight:
+          project.yarnWeightCategory ?? AppSettings.defaultYarnWeight.value,
+      initialPinned: state.isPinned(project.id),
+    ),
+  );
+  if (result == null || result.name.trim().isEmpty) return null;
+  return ProjectStore().updateProject(
+    project.copyWith(
+      name: result.name,
+      hookSizeMm: result.hookSizeMm,
+      yarnWeightCategory: result.yarnWeightCategory,
+    ),
+    category: result.category,
+    pinned: result.pinned,
+  );
 }
 
-class _NewProjectDialogState extends State<_NewProjectDialog> {
-  final _name = TextEditingController();
+/// Opens the pattern details dialog to edit a single piece's name, category,
+/// hook size, yarn weight, and pin status. Returns the updated fields or null
+/// if cancelled.
+Future<({
+  String name,
+  String? category,
+  double? hookSizeMm,
+  String? yarnWeightCategory,
+  bool pinned,
+})?> editPatternDetailsDialog(
+  BuildContext context, {
+  required CrochetPattern pattern,
+}) async {
+  final store = ProjectStore();
+  final state = await store.load();
+  if (!context.mounted) return null;
+  final result = await showDialog<_ProjectFormResult>(
+    context: context,
+    builder: (_) => _ProjectFormDialog(
+      title: 'Edit piece',
+      submitLabel: 'Save',
+      categories: state.allCategories,
+      initialName: pattern.name,
+      initialCategory: state.categoryFor(pattern.id),
+      initialHookMm: pattern.hookSizeMm ?? AppSettings.defaultHookMm.value,
+      initialYarnWeight:
+          pattern.yarnWeightCategory ?? AppSettings.defaultYarnWeight.value,
+      initialPinned: state.isPinned(pattern.id),
+      nameLabel: 'Piece name',
+      nameHint: 'e.g. Nose',
+      hookLabelText: 'Hook size',
+      yarnLabelText: 'Yarn weight',
+    ),
+  );
+  if (result == null || result.name.trim().isEmpty) return null;
+  if (result.category != null && result.category!.isNotEmpty) {
+    await store.setItemCategory(pattern.id, result.category!);
+  }
+  final wasPinned = state.isPinned(pattern.id);
+  if (result.pinned != wasPinned) {
+    await store.togglePin(pattern.id);
+  }
+  return result;
+}
+
+class _ProjectFormDialog extends StatefulWidget {
+  final String title;
+  final String submitLabel;
+  final List<String> categories;
+  final String initialName;
+  final String? initialCategory;
+  final double initialHookMm;
+  final String initialYarnWeight;
+  final bool initialPinned;
+  final String nameLabel;
+  final String nameHint;
+  final String hookLabelText;
+  final String yarnLabelText;
+
+  const _ProjectFormDialog({
+    required this.title,
+    required this.submitLabel,
+    required this.categories,
+    this.initialName = '',
+    this.initialCategory,
+    required this.initialHookMm,
+    required this.initialYarnWeight,
+    required this.initialPinned,
+    this.nameLabel = 'Project name',
+    this.nameHint = 'e.g. Lily Frog',
+    this.hookLabelText = 'Default hook size',
+    this.yarnLabelText = 'Default yarn weight',
+  });
+
+  @override
+  State<_ProjectFormDialog> createState() => _ProjectFormDialogState();
+}
+
+class _ProjectFormDialogState extends State<_ProjectFormDialog> {
+  late final _name = TextEditingController(text: widget.initialName);
+  late final _hook = TextEditingController(
+    text: widget.initialHookMm.toString(),
+  );
+  late String? _category = widget.initialCategory;
+  late String _yarn = widget.initialYarnWeight;
+  late bool _pinned = widget.initialPinned;
   String? _problem;
 
   @override
   void dispose() {
     _name.dispose();
+    _hook.dispose();
     super.dispose();
   }
 
@@ -2342,8 +2573,44 @@ class _NewProjectDialogState extends State<_NewProjectDialog> {
       setState(() => _problem = 'Give the project a name.');
       return;
     }
-    Navigator.of(context).pop(trimmed);
+    final hook = double.tryParse(_hook.text.trim());
+    if (hook == null || hook <= 0) {
+      setState(() => _problem = 'Hook size must be a number in mm, like 3.5.');
+      return;
+    }
+    Navigator.of(context).pop((
+      name: trimmed,
+      category: _category,
+      hookSizeMm: hook,
+      yarnWeightCategory: _yarn,
+      pinned: _pinned,
+    ));
   }
+
+  InputDecoration _field(String label, {String? hint, String? suffix}) =>
+      InputDecoration(
+        labelText: label,
+        hintText: hint,
+        suffixText: suffix,
+        filled: true,
+        fillColor: Colors.white,
+        labelStyle: TextStyle(
+          fontWeight: FontWeight.w600,
+          color: Pond.darkGreen.withValues(alpha: 0.7),
+        ),
+        floatingLabelStyle: const TextStyle(
+          fontWeight: FontWeight.w700,
+          color: Pond.teal,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: _cardEdge, width: 1.5),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Pond.teal, width: 2),
+        ),
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -2351,64 +2618,122 @@ class _NewProjectDialogState extends State<_NewProjectDialog> {
       backgroundColor: Pond.paper,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-      title: Text(
-        'New amigurumi project',
-        style: headingStyle.copyWith(fontSize: 22),
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Group multiple pieces like head, body, arms and legs together.',
-            style: TextStyle(
-              fontSize: 13.5,
-              height: 1.35,
-              fontWeight: FontWeight.w600,
-              color: Pond.darkGreen.withValues(alpha: 0.68),
+      title: Text(widget.title, style: headingStyle.copyWith(fontSize: 22)),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _name,
+              autofocus: widget.initialName.isEmpty,
+              cursorColor: Pond.teal,
+              textCapitalization: TextCapitalization.sentences,
+              onSubmitted: (_) => _submit(),
+              decoration: _field(widget.nameLabel, hint: widget.nameHint),
             ),
-          ),
-          const SizedBox(height: 14),
-          TextField(
-            controller: _name,
-            autofocus: true,
-            cursorColor: Pond.teal,
-            textCapitalization: TextCapitalization.sentences,
-            onSubmitted: (_) => _submit(),
-            decoration: InputDecoration(
-              labelText: 'Project name',
-              hintText: 'e.g. Lily Frog',
-              filled: true,
-              fillColor: Colors.white,
-              labelStyle: TextStyle(
-                fontWeight: FontWeight.w600,
-                color: Pond.darkGreen.withValues(alpha: 0.7),
+            if (widget.categories.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              const Text(
+                'Category',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                  color: Pond.darkGreen,
+                ),
               ),
-              floatingLabelStyle: const TextStyle(
-                fontWeight: FontWeight.w700,
-                color: Pond.teal,
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final cat in widget.categories)
+                    _YarnChip(
+                      label: cat,
+                      selected: _category == cat,
+                      onTap: () => setState(() => _category = cat),
+                    ),
+                ],
               ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: _cardEdge, width: 1.5),
+            ],
+            const SizedBox(height: 16),
+            TextField(
+              controller: _hook,
+              cursorColor: Pond.teal,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
               ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: Pond.teal, width: 2),
-              ),
+              decoration: _field(widget.hookLabelText, suffix: 'mm'),
             ),
-          ),
-          if (_problem != null) ...[
-            const SizedBox(height: 10),
+            const SizedBox(height: 16),
             Text(
-              _problem!,
+              widget.yarnLabelText,
               style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                color: Color(0xFFB0605A),
+                fontSize: 13.5,
+                fontWeight: FontWeight.w800,
+                color: Pond.darkGreen,
               ),
             ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final entry in yarnWeightLabels.entries)
+                  _YarnChip(
+                    label: entry.value,
+                    selected: _yarn == entry.key,
+                    onTap: () => setState(() => _yarn = entry.key),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => setState(() => _pinned = !_pinned),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Icon(
+                      _pinned
+                          ? Icons.push_pin_rounded
+                          : Icons.push_pin_outlined,
+                      size: 18,
+                      color: Pond.darkGreen,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Pin to top of library',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: Pond.darkGreen,
+                        ),
+                      ),
+                    ),
+                    Switch.adaptive(
+                      value: _pinned,
+                      activeTrackColor: Pond.darkGreen,
+                      onChanged: (v) => setState(() => _pinned = v),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (_problem != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _problem!,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFFB0605A),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
       actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
       actions: [
@@ -2431,9 +2756,9 @@ class _NewProjectDialogState extends State<_NewProjectDialog> {
               borderRadius: BorderRadius.circular(22),
             ),
           ),
-          child: const Text(
-            'Create',
-            style: TextStyle(fontWeight: FontWeight.w800),
+          child: Text(
+            widget.submitLabel,
+            style: const TextStyle(fontWeight: FontWeight.w800),
           ),
         ),
       ],
@@ -2552,10 +2877,17 @@ class _AssignProjectSheet extends StatelessWidget {
 
 /// Asks for a name, hook and yarn, then opens the builder on the new
 /// pattern. Returns true if a pattern was created, false if cancelled.
-Future<bool> startNewPattern(BuildContext context) async {
+Future<bool> startNewPattern(
+  BuildContext context, {
+  double? initialHookMm,
+  String? initialYarnWeight,
+}) async {
   final pattern = await showDialog<CrochetPattern>(
     context: context,
-    builder: (_) => const _NewPatternDialog(),
+    builder: (_) => _NewPatternDialog(
+      initialHookMm: initialHookMm,
+      initialYarnWeight: initialYarnWeight,
+    ),
   );
   if (pattern == null || !context.mounted) return false;
   await Navigator.of(context).push(
@@ -2567,7 +2899,10 @@ Future<bool> startNewPattern(BuildContext context) async {
 }
 
 class _NewPatternDialog extends StatefulWidget {
-  const _NewPatternDialog();
+  final double? initialHookMm;
+  final String? initialYarnWeight;
+
+  const _NewPatternDialog({this.initialHookMm, this.initialYarnWeight});
 
   @override
   State<_NewPatternDialog> createState() => _NewPatternDialogState();
@@ -2576,9 +2911,10 @@ class _NewPatternDialog extends StatefulWidget {
 class _NewPatternDialogState extends State<_NewPatternDialog> {
   final _name = TextEditingController();
   late final _hook = TextEditingController(
-    text: AppSettings.defaultHookMm.value.toString(),
+    text: (widget.initialHookMm ?? AppSettings.defaultHookMm.value).toString(),
   );
-  late String _yarn = AppSettings.defaultYarnWeight.value;
+  late String _yarn =
+      widget.initialYarnWeight ?? AppSettings.defaultYarnWeight.value;
   String? _problem;
 
   @override

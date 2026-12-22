@@ -26,15 +26,44 @@ const categoryColorKeys = <String>[
 class AmigurumiProject {
   final String id;
   final String name;
+  final double? hookSizeMm;
+  final String? yarnWeightCategory;
 
-  const AmigurumiProject({required this.id, required this.name});
+  const AmigurumiProject({
+    required this.id,
+    required this.name,
+    this.hookSizeMm,
+    this.yarnWeightCategory,
+  });
 
-  Map<String, dynamic> toJson() => {'id': id, 'name': name};
+  AmigurumiProject copyWith({
+    String? name,
+    double? hookSizeMm,
+    bool clearHookSize = false,
+    String? yarnWeightCategory,
+    bool clearYarnWeight = false,
+  }) => AmigurumiProject(
+    id: id,
+    name: name ?? this.name,
+    hookSizeMm: clearHookSize ? null : (hookSizeMm ?? this.hookSizeMm),
+    yarnWeightCategory: clearYarnWeight
+        ? null
+        : (yarnWeightCategory ?? this.yarnWeightCategory),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    if (hookSizeMm != null) 'hookSizeMm': hookSizeMm,
+    if (yarnWeightCategory != null) 'yarnWeightCategory': yarnWeightCategory,
+  };
 
   factory AmigurumiProject.fromJson(Map<String, dynamic> map) =>
       AmigurumiProject(
         id: map['id'] as String,
         name: map['name'] as String,
+        hookSizeMm: (map['hookSizeMm'] as num?)?.toDouble(),
+        yarnWeightCategory: map['yarnWeightCategory'] as String?,
       );
 }
 
@@ -53,13 +82,19 @@ class ProjectState {
   /// Maps category name -> colour key from [categoryColorKeys].
   final Map<String, String> categoryColors;
 
+  /// Set of pinned item IDs (projectId or patternId).
+  final Set<String> pinnedIds;
+
   const ProjectState({
     this.projects = const [],
     this.assignments = const {},
     this.categories = defaultCategories,
     this.itemCategories = const {},
     this.categoryColors = const {},
+    this.pinnedIds = const {},
   });
+
+  bool isPinned(String itemId) => pinnedIds.contains(itemId);
 
   List<String> get allCategories => categories;
 
@@ -114,6 +149,7 @@ class ProjectStore {
   static const _statusesKey = 'frogless_item_statuses_v1';
   static const _categoriesKey = 'frogless_categories_v2';
   static const _categoryColorsKey = 'frogless_category_colors_v1';
+  static const _pinnedKey = 'frogless_pinned_items_v1';
   static const _legacyCustomCategoriesKey = 'frogless_custom_categories_v1';
 
   Future<ProjectState> load() async {
@@ -123,6 +159,7 @@ class ProjectStore {
     final rawStatuses = prefs.getString(_statusesKey);
     final rawCatsV2 = prefs.getString(_categoriesKey);
     final rawCatColors = prefs.getString(_categoryColorsKey);
+    final rawPinned = prefs.getString(_pinnedKey);
     final rawLegacyCats = prefs.getString(_legacyCustomCategoriesKey);
 
     final projects = <AmigurumiProject>[];
@@ -206,29 +243,109 @@ class ProjectStore {
       } catch (_) {}
     }
 
+    final pinnedIds = <String>{};
+    if (rawPinned != null && rawPinned.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawPinned) as List<dynamic>;
+        for (final item in decoded) {
+          if (item is String && item.isNotEmpty) pinnedIds.add(item);
+        }
+      } catch (_) {}
+    }
+
     return ProjectState(
       projects: projects,
       assignments: assignments,
       categories: categories,
       itemCategories: itemCategories,
       categoryColors: categoryColors,
+      pinnedIds: pinnedIds,
     );
   }
 
-  Future<ProjectState> createProject(String name) async {
+  Future<ProjectState> createProject(
+    String name, {
+    String? category,
+    double? hookSizeMm,
+    String? yarnWeightCategory,
+    bool pinned = false,
+  }) async {
     final current = await load();
     final trimmed = name.trim();
     if (trimmed.isEmpty) return current;
     final project = AmigurumiProject(
       id: 'proj-${DateTime.now().microsecondsSinceEpoch}',
       name: trimmed,
+      hookSizeMm: hookSizeMm,
+      yarnWeightCategory: yarnWeightCategory,
     );
+    final nextItemCats = Map<String, String>.from(current.itemCategories);
+    if (category != null && category.trim().isNotEmpty) {
+      nextItemCats[project.id] = category.trim();
+    }
+    final nextPinned = Set<String>.from(current.pinnedIds);
+    if (pinned) nextPinned.add(project.id);
     final updated = ProjectState(
       projects: [...current.projects, project],
       assignments: current.assignments,
       categories: current.categories,
+      itemCategories: nextItemCats,
+      categoryColors: current.categoryColors,
+      pinnedIds: nextPinned,
+    );
+    await _save(updated);
+    return updated;
+  }
+
+  Future<ProjectState> updateProject(
+    AmigurumiProject project, {
+    String? category,
+    bool? pinned,
+  }) async {
+    final current = await load();
+    final trimmed = project.name.trim();
+    if (trimmed.isEmpty) return current;
+    final normalized = project.copyWith(name: trimmed);
+    final nextProjects = [
+      for (final p in current.projects) p.id == project.id ? normalized : p,
+    ];
+    final nextItemCats = Map<String, String>.from(current.itemCategories);
+    if (category != null && category.trim().isNotEmpty) {
+      nextItemCats[project.id] = category.trim();
+    }
+    final nextPinned = Set<String>.from(current.pinnedIds);
+    if (pinned != null) {
+      if (pinned) {
+        nextPinned.add(project.id);
+      } else {
+        nextPinned.remove(project.id);
+      }
+    }
+    final updated = ProjectState(
+      projects: nextProjects,
+      assignments: current.assignments,
+      categories: current.categories,
+      itemCategories: nextItemCats,
+      categoryColors: current.categoryColors,
+      pinnedIds: nextPinned,
+    );
+    await _save(updated);
+    return updated;
+  }
+
+  Future<ProjectState> togglePin(String itemId) async {
+    final current = await load();
+    final nextPinned = Set<String>.from(current.pinnedIds);
+    if (!nextPinned.remove(itemId)) {
+      nextPinned.add(itemId);
+    }
+    final updated = ProjectState(
+      projects: current.projects,
+      assignments: current.assignments,
+      categories: current.categories,
       itemCategories: current.itemCategories,
       categoryColors: current.categoryColors,
+      pinnedIds: nextPinned,
     );
     await _save(updated);
     return updated;
@@ -238,6 +355,7 @@ class ProjectStore {
     final current = await load();
     final nextCats = Map<String, String>.from(current.itemCategories)
       ..remove(projectId);
+    final nextPinned = Set<String>.from(current.pinnedIds)..remove(projectId);
     final updated = ProjectState(
       projects: current.projects.where((p) => p.id != projectId).toList(),
       assignments: Map.fromEntries(
@@ -246,6 +364,7 @@ class ProjectStore {
       categories: current.categories,
       itemCategories: nextCats,
       categoryColors: current.categoryColors,
+      pinnedIds: nextPinned,
     );
     await _save(updated);
     return updated;
@@ -268,6 +387,7 @@ class ProjectStore {
       categories: current.categories,
       itemCategories: current.itemCategories,
       categoryColors: current.categoryColors,
+      pinnedIds: current.pinnedIds,
     );
     await _save(updated);
     return updated;
@@ -291,6 +411,7 @@ class ProjectStore {
       categories: [...current.categories, trimmed],
       itemCategories: current.itemCategories,
       categoryColors: nextColors,
+      pinnedIds: current.pinnedIds,
     );
     await _save(updated);
     return updated;
@@ -307,6 +428,7 @@ class ProjectStore {
       categories: current.categories,
       itemCategories: current.itemCategories,
       categoryColors: nextColors,
+      pinnedIds: current.pinnedIds,
     );
     await _save(updated);
     return updated;
@@ -337,6 +459,7 @@ class ProjectStore {
       categories: nextCats,
       itemCategories: nextItems,
       categoryColors: nextColors,
+      pinnedIds: current.pinnedIds,
     );
     await _save(updated);
     return updated;
@@ -354,6 +477,7 @@ class ProjectStore {
       categories: current.categories.where((c) => c != name).toList(),
       itemCategories: nextItems,
       categoryColors: nextColors,
+      pinnedIds: current.pinnedIds,
     );
     await _save(updated);
     return updated;
@@ -369,6 +493,55 @@ class ProjectStore {
       categories: current.categories,
       itemCategories: next,
       categoryColors: current.categoryColors,
+      pinnedIds: current.pinnedIds,
+    );
+    await _save(updated);
+    return updated;
+  }
+
+  /// Preserves project assignment, category, and pin state when saving a
+  /// pattern generates a new database UUID.
+  Future<ProjectState> migratePatternId(String oldId, String newId) async {
+    if (oldId == newId) return load();
+    final current = await load();
+    final nextAssign = Map<String, String>.from(current.assignments);
+    final oldProject = nextAssign.remove(oldId);
+    if (oldProject != null) nextAssign[newId] = oldProject;
+
+    final nextCats = Map<String, String>.from(current.itemCategories);
+    final oldCat = nextCats.remove(oldId);
+    if (oldCat != null) nextCats[newId] = oldCat;
+
+    final nextPinned = Set<String>.from(current.pinnedIds);
+    if (nextPinned.remove(oldId)) nextPinned.add(newId);
+
+    final updated = ProjectState(
+      projects: current.projects,
+      assignments: nextAssign,
+      categories: current.categories,
+      itemCategories: nextCats,
+      categoryColors: current.categoryColors,
+      pinnedIds: nextPinned,
+    );
+    await _save(updated);
+    return updated;
+  }
+
+  /// Cleans up local metadata when a pattern is permanently deleted.
+  Future<ProjectState> removePatternMetadata(String patternId) async {
+    final current = await load();
+    final nextAssign = Map<String, String>.from(current.assignments)
+      ..remove(patternId);
+    final nextCats = Map<String, String>.from(current.itemCategories)
+      ..remove(patternId);
+    final nextPinned = Set<String>.from(current.pinnedIds)..remove(patternId);
+    final updated = ProjectState(
+      projects: current.projects,
+      assignments: nextAssign,
+      categories: current.categories,
+      itemCategories: nextCats,
+      categoryColors: current.categoryColors,
+      pinnedIds: nextPinned,
     );
     await _save(updated);
     return updated;
@@ -387,5 +560,6 @@ class ProjectStore {
       _categoryColorsKey,
       jsonEncode(state.categoryColors),
     );
+    await prefs.setString(_pinnedKey, jsonEncode(state.pinnedIds.toList()));
   }
 }

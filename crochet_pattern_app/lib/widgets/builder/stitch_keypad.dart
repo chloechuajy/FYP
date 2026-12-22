@@ -1,5 +1,7 @@
-// The keypad at the bottom of the builder: where you are in the round,
-// shortcuts for an empty round, one key per stitch, and the finishing buttons.
+// Uniform floating stitch keyboard for the Step Builder (Variation C):
+// all stitches visible at once in uniform raised cream keys synced with
+// US/UK terminology, explicit "( ) ×" repeat control, icon-only Type on left,
+// and rose backspace on right.
 
 import 'package:flutter/material.dart';
 
@@ -17,181 +19,165 @@ class KeypadShortcut {
   const KeypadShortcut(this.icon, this.label, this.onTap);
 }
 
+String _displayStitchAbbr(String abbr, bool uk) {
+  if (!uk) return abbr;
+  return switch (abbr) {
+    'sc' => 'dc',
+    'hdc' => 'htr',
+    'dc' => 'tr',
+    'tr' => 'dtr',
+    _ => abbr,
+  };
+}
+
 class StitchKeypad extends StatelessWidget {
   final RoundCheck check;
   final bool roundIsEmpty;
+  final bool useUkTerms;
   final List<StitchType> types;
   final List<KeypadShortcut> shortcuts;
-
-  /// "Repeat ×n" when the loose stitches at the end are one repeat.
-  final int? repeatTimes;
-
-  /// "Fill with n sc" when stitches are left; null hides it.
-  final String? fillLabel;
 
   final void Function(StitchType) onStitch;
   final void Function(StitchType) onStitchHold;
   final VoidCallback onRemoveLast;
   final VoidCallback onRepeat;
-  final VoidCallback onFill;
-  final VoidCallback onNextRound;
   final VoidCallback onType;
 
   const StitchKeypad({
     super.key,
     required this.check,
     required this.roundIsEmpty,
+    this.useUkTerms = false,
     required this.types,
     required this.shortcuts,
-    required this.repeatTimes,
-    required this.fillLabel,
     required this.onStitch,
     required this.onStitchHold,
     required this.onRemoveLast,
     required this.onRepeat,
-    required this.onFill,
-    required this.onNextRound,
     required this.onType,
   });
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    final prev = check.previous;
-
-    final statusColor = switch (check.state) {
-      RoundState.ok => AppColors.moss,
-      RoundState.over => scheme.error,
-      _ => AppColors.ink,
-    };
-
     final keyRows = <List<StitchType>>[
       for (var i = 0; i < types.length; i += _keysPerRow)
-        types.sublist(i, i + _keysPerRow < types.length ? i + _keysPerRow : types.length),
+        types.sublist(
+          i,
+          i + _keysPerRow < types.length ? i + _keysPerRow : types.length,
+        ),
     ];
 
-    return _KeypadPanel(
+    return _FloatingKeypadCard(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Where you are.
-          Row(
-            children: [
-              Text('Round ${check.roundNumber}', style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-              const SizedBox(width: 10),
-              if (check.state == RoundState.ok) const Icon(Icons.check_circle, size: 18, color: AppColors.moss),
-              const SizedBox(width: 4),
-              Expanded(
-                child: Text(
-                  check.progress,
-                  textAlign: TextAlign.right,
-                  style: text.bodyMedium?.copyWith(color: statusColor, fontWeight: FontWeight.w600),
-                ),
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                tooltip: 'Type this round',
-                visualDensity: VisualDensity.compact,
-                color: AppColors.moss,
-                onPressed: onType,
-                icon: const Icon(Icons.keyboard_outlined),
-              ),
-            ],
-          ),
-          if (prev != null) ...[
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: prev == 0 ? 0 : (check.used / prev).clamp(0.0, 1.0),
-                minHeight: 6,
-                backgroundColor: AppColors.plainSoft,
-                color: check.state == RoundState.over ? scheme.error : AppColors.moss,
-              ),
-            ),
-          ],
-
-          if (roundIsEmpty && shortcuts.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.center,
+          // All stitches visible at once in uniform raised keys
+          for (var r = 0; r < keyRows.length; r++) ...[
+            if (r > 0) const SizedBox(height: 7),
+            Row(
               children: [
-                for (final s in shortcuts)
-                  ActionChip(avatar: Icon(s.icon, size: 18), label: Text(s.label), onPressed: s.onTap),
+                for (var c = 0; c < keyRows[r].length; c++) ...[
+                  if (c > 0) const SizedBox(width: 7),
+                  _UniformStitchKey(
+                    label: _displayStitchAbbr(
+                      keyRows[r][c].abbreviation,
+                      useUkTerms,
+                    ),
+                    onTap: () => onStitch(keyRows[r][c]),
+                    onHold: () => onStitchHold(keyRows[r][c]),
+                  ),
+                ],
+                for (var i = keyRows[r].length; i < _keysPerRow; i++) ...[
+                  const SizedBox(width: 7),
+                  const Expanded(child: SizedBox()),
+                ],
               ],
             ),
           ],
 
-          const SizedBox(height: 12),
-          for (final row in keyRows)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                children: [
-                  for (final t in row) _StitchKey(type: t, onTap: () => onStitch(t), onHold: () => onStitchHold(t)),
-                  // Keep keys the same width on a short last row.
-                  for (var i = row.length; i < _keysPerRow; i++) const Expanded(child: SizedBox()),
-                ],
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              'Hold a stitch to add several. ⌨ types a whole round.',
-              textAlign: TextAlign.center,
-              style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ),
+          const SizedBox(height: 9),
 
-          const SizedBox(height: 8),
+          // Bottom utility row: icon-only Type + explicit Repeat "( ) ×" on
+          // left, and rose-tinted Backspace on right like a phone keyboard.
           Row(
             children: [
-              IconButton.outlined(
-                tooltip: 'Remove last stitch',
-                onPressed: roundIsEmpty ? null : onRemoveLast,
-                icon: const Icon(Icons.backspace_outlined),
+              Tooltip(
+                message: 'Type this round',
+                child: Material(
+                  color: Pond.paper,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: cardEdge, width: 1.2),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: onType,
+                    child: const SizedBox(
+                      width: 44,
+                      height: 38,
+                      child: Icon(
+                        Icons.keyboard_outlined,
+                        size: 19,
+                        color: Pond.darkGreen,
+                      ),
+                    ),
+                  ),
+                ),
               ),
               const SizedBox(width: 8),
-              if (repeatTimes != null)
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.lilacSoft,
-                      foregroundColor: AppColors.lilac,
-                      minimumSize: const Size(0, 46),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+              Tooltip(
+                message: 'Repeat group',
+                child: Material(
+                  color: Pond.beige,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(
+                      color: Pond.moss.withValues(alpha: 0.4),
+                      width: 1.2,
                     ),
-                    onPressed: onRepeat,
-                    icon: const Icon(Icons.repeat),
-                    label: Text('Repeat ×$repeatTimes', maxLines: 1),
                   ),
-                )
-              else if (fillLabel != null)
-                Expanded(
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 46),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: onRepeat,
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      child: Text(
+                        '( ) ×',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                          color: Pond.darkGreen,
+                        ),
+                      ),
                     ),
-                    onPressed: onFill,
-                    child: Text(fillLabel!, maxLines: 1),
                   ),
-                )
-              else
-                const Spacer(),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 46),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+              ),
+              const Spacer(),
+              Tooltip(
+                message: 'Remove last stitch',
+                child: Material(
+                  color: roundIsEmpty ? Pond.paper : AppColors.roseSoft,
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: roundIsEmpty ? null : onRemoveLast,
+                    child: SizedBox(
+                      width: 52,
+                      height: 38,
+                      child: Icon(
+                        Icons.backspace_outlined,
+                        size: 19,
+                        color: roundIsEmpty
+                            ? Pond.darkGreen.withValues(alpha: 0.25)
+                            : AppColors.rose,
+                      ),
+                    ),
                   ),
-                  onPressed: roundIsEmpty ? null : onNextRound,
-                  child: const Text('Next round', maxLines: 1),
                 ),
               ),
             ],
@@ -207,30 +193,53 @@ class StartKeypad extends StatelessWidget {
   final VoidCallback? onMagicRing;
   final VoidCallback onEmpty;
   final VoidCallback onType;
-  const StartKeypad({super.key, required this.onMagicRing, required this.onEmpty, required this.onType});
+  const StartKeypad({
+    super.key,
+    required this.onMagicRing,
+    required this.onEmpty,
+    required this.onType,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return _KeypadPanel(
+    return _FloatingKeypadCard(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           FilledButton.icon(
-            style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+            style: FilledButton.styleFrom(
+              backgroundColor: Pond.darkGreen,
+              foregroundColor: Pond.beige,
+              minimumSize: const Size.fromHeight(48),
+              shape: const StadiumBorder(),
+              textStyle: const TextStyle(
+                fontFamily: bodyFont,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
             onPressed: onMagicRing,
-            icon: const Icon(Icons.radio_button_unchecked),
+            icon: const Icon(Icons.radio_button_unchecked_rounded, size: 18),
             label: const Text('Magic ring with 6 sc'),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              TextButton(onPressed: onEmpty, child: const Text('Make my own first round')),
-              TextButton.icon(
+              TextButton(
+                onPressed: onEmpty,
+                style: TextButton.styleFrom(foregroundColor: Pond.darkGreen),
+                child: const Text(
+                  'Make my own first round',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Type this round',
                 onPressed: onType,
-                icon: const Icon(Icons.keyboard_outlined, size: 18),
-                label: const Text('Type it'),
+                color: Pond.teal,
+                icon: const Icon(Icons.keyboard_outlined, size: 20),
               ),
             ],
           ),
@@ -240,59 +249,89 @@ class StartKeypad extends StatelessWidget {
   }
 }
 
-class _KeypadPanel extends StatelessWidget {
+class _FloatingKeypadCard extends StatelessWidget {
   final Widget child;
-  const _KeypadPanel({required this.child});
+  const _FloatingKeypadCard({required this.child});
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Colors.white,
-    elevation: 12,
-    shadowColor: Colors.black26,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-    child: SafeArea(
-      top: false,
-      child: Padding(padding: const EdgeInsets.fromLTRB(14, 14, 14, 10), child: child),
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    child: Center(
+      heightFactor: 1.0,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(
+                color: Pond.darkGreen.withValues(alpha: 0.1),
+                width: 1.4,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Pond.darkGreen.withValues(alpha: 0.1),
+                  blurRadius: 20,
+                  offset: const Offset(0, 6),
+                ),
+              ],
+            ),
+            child: child,
+          ),
+        ),
+      ),
     ),
   );
 }
 
-class _StitchKey extends StatelessWidget {
-  final StitchType type;
+class _UniformStitchKey extends StatelessWidget {
+  final String label;
   final VoidCallback onTap;
   final VoidCallback onHold;
-  const _StitchKey({required this.type, required this.onTap, required this.onHold});
+
+  const _UniformStitchKey({
+    required this.label,
+    required this.onTap,
+    required this.onHold,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final colors = stitchColors(type.consumes, type.produces);
     return Expanded(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3),
-        child: Material(
-          color: colors.background,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Pond.paper,
           borderRadius: BorderRadius.circular(12),
+          boxShadow: [
+            BoxShadow(
+              color: Pond.darkGreen.withValues(alpha: 0.14),
+              offset: const Offset(0, 2),
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        child: Material(
+          color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(12),
             onTap: onTap,
             onLongPress: onHold,
             child: SizedBox(
-              height: 52,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    type.abbreviation,
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: colors.foreground),
+              height: 42,
+              child: Center(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                    color: Pond.darkGreen,
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    stitchShortNames[type.abbreviation] ?? type.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 10.5, color: colors.foreground),
-                  ),
-                ],
+                ),
               ),
             ),
           ),

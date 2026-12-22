@@ -1,10 +1,12 @@
 // Save/load for patterns -> rounds -> (repeat_groups, stitch_blocks).
 // Saving writes a new copy, then removes the previous copy (best effort).
 
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../calculator/calculator.dart';
 import '../models/pattern_models.dart';
+import 'project_store.dart';
 
 /// One line in the "My patterns" list.
 class PatternSummary {
@@ -112,6 +114,15 @@ class PatternRepository {
 
     final oldId = pattern.id;
     pattern.id = newId;
+    if (oldId != newId) {
+      try {
+        await ProjectStore().migratePatternId(oldId, newId);
+        final prefs = await SharedPreferences.getInstance();
+        if (prefs.getString('last_opened_pattern') == oldId) {
+          await prefs.setString('last_opened_pattern', newId);
+        }
+      } catch (_) {}
+    }
     if (isSavedId(oldId)) {
       try {
         await _client.from('patterns').delete().eq('id', oldId);
@@ -120,6 +131,21 @@ class PatternRepository {
       }
     }
     return newId;
+  }
+
+  /// Permanently deletes a saved pattern from Supabase and cleans up its
+  /// local project assignment, category, pin, and last-opened record.
+  Future<void> deletePattern(String patternId) async {
+    if (isSavedId(patternId)) {
+      await _client.from('patterns').delete().eq('id', patternId);
+    }
+    try {
+      await ProjectStore().removePatternMetadata(patternId);
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString('last_opened_pattern') == patternId) {
+        await prefs.remove('last_opened_pattern');
+      }
+    } catch (_) {}
   }
 
   Future<CrochetPattern> loadPattern(String patternId, List<StitchType> stitchTypes) async {

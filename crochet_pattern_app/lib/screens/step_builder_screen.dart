@@ -14,14 +14,18 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../builder/round_check.dart';
 import '../builder/round_runs.dart';
 import '../builder/round_text.dart';
+import '../calculator/calculator.dart';
+import '../data/app_settings.dart';
 import '../data/dummy_data.dart';
 import '../data/pattern_repository.dart';
 import '../models/pattern_models.dart';
 import '../theme.dart';
+import '../widgets/brand/paper_background.dart';
 import '../widgets/builder/round_row.dart';
 import '../widgets/builder/round_sheets.dart';
+import '../widgets/builder/stitch_3d_preview.dart';
 import '../widgets/builder/stitch_keypad.dart';
-import 'results_screen.dart';
+import 'home_screen.dart';
 
 class StepBuilderScreen extends StatefulWidget {
   /// Open an unsaved pattern (new or the sample)...
@@ -60,6 +64,7 @@ class _StepBuilderScreenState extends State<StepBuilderScreen> {
   String? _loadError;
   int _active = 0;
   int _seq = 0;
+  int _tab = 0; // 0 = Pattern, 1 = 3D, 2 = Materials
 
   String _newId() => 'local-${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
 
@@ -340,19 +345,6 @@ class _StepBuilderScreenState extends State<StepBuilderScreen> {
     if (n != null && n > 0 && mounted) _tapStitch(t, n);
   }
 
-  void _repeatToEnd() {
-    final round = _activeRound;
-    final plan = _repeatPlan();
-    if (round == null || plan == null) return;
-    _change(() {
-      final gid = _newId();
-      round.groups[gid] = RepeatGroup(id: gid, repeatCount: plan.times);
-      for (var i = plan.start; i < round.blocks.length; i++) {
-        round.blocks[i].groupId = gid;
-      }
-    });
-  }
-
   /// Backspace: takes off the last stitch. If the round ends in a repeat,
   /// the repeat opens back up into one copy of its stitches.
   void _removeLast() {
@@ -579,26 +571,84 @@ class _StepBuilderScreenState extends State<StepBuilderScreen> {
     }
   }
 
-  /// Opens the report, or, if a round doesn't add up, takes you to it instead.
-  void _check() {
-    final checks = checkRounds(_rounds);
-    final bad = checks.indexWhere((c) => !c.isFine);
-    if (bad != -1) {
-      _select(bad);
-      final c = checks[bad];
-      _snack(
-        'Round ${c.roundNumber} needs fixing first: ${c.note(active: false) ?? ''}',
-      );
-      return;
-    }
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => ResultsScreen(pattern: _pattern!)),
-    );
-  }
-
   Future<void> _openWritten() async {
     final index = await showWrittenPattern(context, _pattern!);
-    if (index != null && mounted) _select(index);
+    if (index != null && mounted) {
+      setState(() => _tab = 0);
+      _select(index);
+    }
+  }
+
+  Future<void> _editPatternDetails() async {
+    final p = _pattern;
+    if (p == null) return;
+    final result = await editPatternDetailsDialog(context, pattern: p);
+    if (result == null || !mounted) return;
+    setState(() {
+      p.name = result.name;
+      p.hookSizeMm = result.hookSizeMm;
+      p.yarnWeightCategory = result.yarnWeightCategory;
+    });
+    if (isSavedId(p.id) && _typesFromServer) {
+      await _save();
+    } else {
+      _snack('Updated "${p.name}".');
+    }
+  }
+
+  Future<void> _deletePattern() async {
+    final p = _pattern;
+    if (p == null) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        backgroundColor: Pond.paper,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        title: Text(
+          'Delete "${p.name}"?',
+          style: headingStyle.copyWith(fontSize: 20),
+        ),
+        content: Text(
+          'This piece will be permanently removed from your library.',
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: Pond.darkGreen.withValues(alpha: 0.72),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            style: TextButton.styleFrom(foregroundColor: Pond.darkGreen),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFB0605A),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text(
+              'Delete',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    try {
+      await _repository.deletePattern(p.id);
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      _snack('Could not delete: $e');
+    }
   }
 
   // ------------------------------------------------------------ UI
@@ -608,91 +658,318 @@ class _StepBuilderScreenState extends State<StepBuilderScreen> {
     final p = _pattern;
     if (p == null) {
       return Scaffold(
-        appBar: AppBar(backgroundColor: AppColors.linen),
-        body: Center(
-          child: _loadError == null
-              ? const CircularProgressIndicator()
-              : Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(_loadError!),
-                ),
+        body: PaperBackground(
+          child: Center(
+            child: _loadError == null
+                ? const CircularProgressIndicator(color: Pond.teal)
+                : Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(_loadError!),
+                  ),
+          ),
         ),
       );
     }
 
-    final text = Theme.of(context).textTheme;
     final checks = checkRounds(p.rounds);
-    // The round you are still filling in isn't worth a warning yet.
-    bool inProgress(int i, RoundCheck c) =>
-        i == _active &&
-        (c.state == RoundState.empty || c.state == RoundState.short);
-    final allFine =
-        checks.isNotEmpty &&
-        checks.indexed.every((e) => e.$2.isFine || inProgress(e.$1, e.$2));
+    final activeRoundNum =
+        p.rounds.isEmpty ? null : p.rounds[_active].roundNumber;
 
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: AppColors.linen,
-        title: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(p.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-            Text(
-              '${yarnLabel(p.yarnWeightCategory)}, ${hookLabel(p.hookSizeMm)}',
-              style: text.bodySmall,
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppSettings.useUkTerms,
+      builder: (context, ukTerms, _) {
+        return Scaffold(
+          backgroundColor: Pond.paper,
+          body: PaperBackground(
+            child: SafeArea(
+              bottom: false,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Column(
+                    children: [
+                      // Variation C: Dark-Green Editorial Framed Header with
+                      // Pattern | 3D | Materials tabs tucked inside.
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(8, 10, 14, 14),
+                        decoration: const BoxDecoration(
+                          color: Pond.darkGreen,
+                          borderRadius: BorderRadius.vertical(
+                            bottom: Radius.circular(26),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            Row(
+                              children: [
+                                IconButton(
+                                  tooltip: 'Back',
+                                  icon: const Icon(
+                                    Icons.arrow_back_rounded,
+                                    color: Pond.beige,
+                                  ),
+                                  onPressed: () => Navigator.of(context).pop(),
+                                ),
+                                Expanded(
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: _editPatternDetails,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 4,
+                                        horizontal: 2,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              p.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontFamily: bodyFont,
+                                                fontSize: 18.5,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: -0.3,
+                                                color: Pond.beige,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 5),
+                                          Icon(
+                                            Icons.edit_outlined,
+                                            size: 14,
+                                            color: Pond.beige.withValues(
+                                              alpha: 0.62,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Tooltip(
+                                  message: 'Written pattern',
+                                  child: Material(
+                                    color: Pond.beige.withValues(alpha: 0.14),
+                                    shape: const CircleBorder(),
+                                    child: InkWell(
+                                      customBorder: const CircleBorder(),
+                                      onTap: p.rounds.isEmpty
+                                          ? null
+                                          : _openWritten,
+                                      child: SizedBox(
+                                        width: 34,
+                                        height: 34,
+                                        child: Icon(
+                                          Icons.description_outlined,
+                                          size: 17,
+                                          color: p.rounds.isEmpty
+                                              ? Pond.beige.withValues(
+                                                  alpha: 0.35,
+                                                )
+                                              : Pond.beige,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Tooltip(
+                                  message: 'Save',
+                                  child: Material(
+                                    color: Pond.beige,
+                                    shape: const StadiumBorder(),
+                                    child: InkWell(
+                                      customBorder: const StadiumBorder(),
+                                      onTap: _saving ? null : _save,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 13,
+                                          vertical: 7,
+                                        ),
+                                        child: _saving
+                                            ? const SizedBox(
+                                                width: 14,
+                                                height: 14,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: Pond.darkGreen,
+                                                    ),
+                                              )
+                                            : const Text(
+                                                'Save',
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w900,
+                                                  color: Pond.darkGreen,
+                                                ),
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                PopupMenuButton<String>(
+                                  tooltip: 'More options',
+                                  color: Pond.paper,
+                                  surfaceTintColor: Colors.transparent,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(18),
+                                  ),
+                                  icon: Icon(
+                                    Icons.more_vert_rounded,
+                                    size: 20,
+                                    color: Pond.beige.withValues(alpha: 0.85),
+                                  ),
+                                  onSelected: (value) {
+                                    if (value == 'edit') {
+                                      _editPatternDetails();
+                                    } else if (value == 'delete') {
+                                      _deletePattern();
+                                    }
+                                  },
+                                  itemBuilder: (_) => [
+                                    const PopupMenuItem(
+                                      value: 'edit',
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            Icons.edit_outlined,
+                                            size: 18,
+                                            color: Pond.darkGreen,
+                                          ),
+                                          SizedBox(width: 10),
+                                          Text(
+                                            'Edit piece details',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              color: Pond.darkGreen,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'delete',
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            Icons.delete_outline_rounded,
+                                            size: 18,
+                                            color: Color(0xFFB0605A),
+                                          ),
+                                          SizedBox(width: 10),
+                                          Text(
+                                            'Delete piece',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFFB0605A),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: Pond.beige.withValues(alpha: 0.13),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Row(
+                                  children: [
+                                    _HeaderTab(
+                                      label: 'Pattern',
+                                      selected: _tab == 0,
+                                      onTap: () => setState(() => _tab = 0),
+                                    ),
+                                    _HeaderTab(
+                                      label: '3D',
+                                      selected: _tab == 1,
+                                      onTap: () => setState(() => _tab = 1),
+                                    ),
+                                    _HeaderTab(
+                                      label: 'Materials',
+                                      selected: _tab == 2,
+                                      onTap: () => setState(() => _tab = 2),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(height: 10),
+
+                      Expanded(
+                        child: switch (_tab) {
+                          0 => p.rounds.isEmpty
+                              ? _emptyState()
+                              : _roundList(checks),
+                          1 => Stitch3DPreview(
+                              pattern: p,
+                              activeRoundNumber: activeRoundNum,
+                              useUkTerms: ukTerms,
+                            ),
+                          _ => _materialsTab(p, checks),
+                        },
+                      ),
+
+                      // Floating uniform keyboard only on the Pattern tab
+                      if (_tab == 0)
+                        p.rounds.isEmpty
+                            ? StartKeypad(
+                                onMagicRing: _type('sc') == null
+                                    ? null
+                                    : _startWithRing,
+                                onEmpty: _startEmpty,
+                                onType: () => _typeRound(0),
+                              )
+                            : _keypad(checks[_active], ukTerms),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Undo',
-            onPressed: _history.isEmpty ? null : _undo,
-            icon: const Icon(Icons.undo),
           ),
-          IconButton(
-            tooltip: 'Save',
-            onPressed: _saving ? null : _save,
-            icon: _saving
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.save_outlined),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: FilledButton.tonal(
-              onPressed: p.rounds.isEmpty ? null : _check,
-              child: Text(allFine || p.rounds.isEmpty ? 'Check' : 'Check ⚠'),
-            ),
-          ),
-        ],
-      ),
-      body: p.rounds.isEmpty ? _emptyState() : _roundList(checks),
-      bottomNavigationBar: p.rounds.isEmpty
-          ? StartKeypad(
-              onMagicRing: _type('sc') == null ? null : _startWithRing,
-              onEmpty: _startEmpty,
-              onType: () => _typeRound(0),
-            )
-          : _keypad(checks[_active]),
+        );
+      },
     );
   }
 
   Widget _emptyState() {
-    final text = Theme.of(context).textTheme;
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Text(
-          'Most amigurumi starts with 6 single crochet in a magic ring.\n'
-          'Start there, or make your own first round.',
-          textAlign: TextAlign.center,
-          style: text.bodyLarge?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-            height: 1.5,
+        padding: const EdgeInsets.all(28),
+        child: Container(
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: cardEdge, width: 1.5),
+          ),
+          child: Text(
+            'Most amigurumi starts with 6 single crochet in a magic ring.\n'
+            'Start there, or make your own first round.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: Pond.darkGreen.withValues(alpha: 0.65),
+              height: 1.5,
+            ),
           ),
         ),
       ),
@@ -703,23 +980,254 @@ class _StepBuilderScreenState extends State<StepBuilderScreen> {
     final runs = runsOf(_rounds, checks, active: _active);
     return ListView(
       controller: _scroll,
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 12),
       children: [
-        for (final run in runs)
-          if (run.isFolded)
-            FoldedRunRow(
-              key: _keyFor(_rounds[run.first]),
-              first: _rounds[run.first],
-              last: _rounds[run.last],
-              onTap: () => _select(run.first),
-            )
-          else
-            _dismissibleRow(run.first, checks[run.first]),
-        Center(
-          child: TextButton.icon(
-            onPressed: _openWritten,
-            icon: const Icon(Icons.notes),
-            label: const Text('See the written pattern'),
+        // Single unified crisp white pattern sheet (no side bars, no bubbles)
+        Material(
+          color: Colors.white,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: const BorderSide(color: cardEdge, width: 1.5),
+          ),
+          child: Column(
+            children: [
+              for (var rIdx = 0; rIdx < runs.length; rIdx++) ...[
+                if (rIdx > 0)
+                  Divider(
+                    height: 1,
+                    thickness: 1,
+                    color: Pond.darkGreen.withValues(alpha: 0.07),
+                  ),
+                if (runs[rIdx].isFolded)
+                  FoldedRunRow(
+                    key: _keyFor(_rounds[runs[rIdx].first]),
+                    first: _rounds[runs[rIdx].first],
+                    last: _rounds[runs[rIdx].last],
+                    onTap: () => _select(runs[rIdx].first),
+                  )
+                else
+                  _dismissibleRow(runs[rIdx].first, checks[runs[rIdx].first]),
+              ],
+              Divider(
+                height: 1,
+                thickness: 1,
+                color: Pond.darkGreen.withValues(alpha: 0.07),
+              ),
+              InkWell(
+                onTap: _nextRound,
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.add_rounded, size: 18, color: Pond.teal),
+                      SizedBox(width: 4),
+                      Text(
+                        'Add round',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: Pond.teal,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _materialsTab(CrochetPattern p, List<RoundCheck> checks) {
+    if (p.rounds.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Text(
+            'Add at least one round on the Pattern tab to calculate materials.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: Pond.darkGreen.withValues(alpha: 0.55),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final bad = checks.indexWhere((c) => !c.isFine);
+    if (bad != -1) {
+      final c = checks[bad];
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+        children: [
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: AppColors.rose.withValues(alpha: 0.4),
+                width: 1.5,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Round ${c.roundNumber} needs fixing first',
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                    color: AppColors.rose,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  c.note(active: false) ?? 'Check stitch counts in this round.',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    height: 1.4,
+                    fontWeight: FontWeight.w600,
+                    color: Pond.darkGreen.withValues(alpha: 0.72),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FilledButton(
+                  onPressed: () {
+                    setState(() => _tab = 0);
+                    _select(bad);
+                  },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: Pond.darkGreen,
+                    foregroundColor: Pond.beige,
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Text('Go to Round ${c.roundNumber}'),
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    PatternReport? report;
+    String? err;
+    try {
+      report = buildReport(p, (_) => null);
+    } on InvalidPatternException catch (e) {
+      err = e.message;
+    }
+
+    if (err != null || report == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(err ?? 'Could not calculate materials.'),
+        ),
+      );
+    }
+
+    final yarn = report.yarn;
+    final dims = report.dimensions;
+    final yarnText = yarn == null
+        ? '—'
+        : yarn.minMetres == yarn.maxMetres
+            ? '${yarn.metres.toStringAsFixed(1)} m'
+            : '${yarn.minMetres.toStringAsFixed(1)}–${yarn.maxMetres.toStringAsFixed(1)} m';
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+      children: [
+        // Dark-green Yarn Estimate Hero Card
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: Pond.darkGreen,
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Estimated yarn',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Pond.beige.withValues(alpha: 0.7),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                yarnText,
+                style: const TextStyle(
+                  fontSize: 28,
+                  fontWeight: FontWeight.w900,
+                  color: Pond.beige,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${yarnLabel(p.yarnWeightCategory)} · ${hookLabel(p.hookSizeMm)} · ${report.totalStitches} stitches',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: Pond.beige.withValues(alpha: 0.78),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // Specs Card
+        Material(
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: const BorderSide(color: cardEdge, width: 1.5),
+          ),
+          child: Column(
+            children: [
+              _MaterialStatRow(
+                label: 'Finished width',
+                value: dims == null
+                    ? '—'
+                    : '~${dims.widthCm.toStringAsFixed(1)} cm',
+              ),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: Pond.darkGreen.withValues(alpha: 0.07),
+              ),
+              _MaterialStatRow(
+                label: 'Finished height',
+                value: dims == null
+                    ? '—'
+                    : '~${dims.heightCm.toStringAsFixed(1)} cm',
+              ),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: Pond.darkGreen.withValues(alpha: 0.07),
+              ),
+              _MaterialStatRow(
+                label: 'Rounds valid',
+                value: '${p.rounds.length} / ${p.rounds.length}',
+                valueColor: AppColors.moss,
+              ),
+            ],
           ),
         ),
       ],
@@ -728,31 +1236,26 @@ class _StepBuilderScreenState extends State<StepBuilderScreen> {
 
   Widget _dismissibleRow(int i, RoundCheck check) {
     final round = _rounds[i];
-    final scheme = Theme.of(context).colorScheme;
     return Dismissible(
       key: ValueKey('dismiss-${round.id}'),
       direction: DismissDirection.endToStart,
       onDismissed: (_) => _deleteRoundWithUndo(i),
       background: Container(
-        margin: const EdgeInsets.only(bottom: 10, left: 44),
         padding: const EdgeInsets.only(right: 20),
         alignment: Alignment.centerRight,
-        decoration: BoxDecoration(
-          color: scheme.errorContainer,
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Row(
+        color: AppColors.roseSoft,
+        child: const Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               'Delete',
               style: TextStyle(
-                color: scheme.onErrorContainer,
-                fontWeight: FontWeight.w600,
+                color: AppColors.rose,
+                fontWeight: FontWeight.w800,
               ),
             ),
-            const SizedBox(width: 8),
-            Icon(Icons.delete_outline, color: scheme.onErrorContainer),
+            SizedBox(width: 6),
+            Icon(Icons.delete_outline_rounded, color: AppColors.rose, size: 20),
           ],
         ),
       ),
@@ -770,27 +1273,218 @@ class _StepBuilderScreenState extends State<StepBuilderScreen> {
     );
   }
 
-  Widget _keypad(RoundCheck check) {
+  Future<void> _openRepeatControl() async {
+    final round = _activeRound;
+    if (round == null) return;
+    final loose = [
+      for (final b in round.blocks)
+        if (b.groupId == null) b,
+    ];
+    if (loose.isEmpty) {
+      _snack('Tap the stitches to repeat first (e.g. sc, inc), then tap ( ) ×.');
+      return;
+    }
+
+    final suggested = _repeatPlan()?.times ?? 6;
+    var times = suggested.clamp(2, 24);
+    final preview = loose
+        .map((b) => b.repeatCount == 1
+            ? b.stitchType.abbreviation
+            : '${b.repeatCount} ${b.stitchType.abbreviation}')
+        .join(', ');
+
+    final chosen = await showDialog<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: Pond.paper,
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          title: Text(
+            'Repeat stitches',
+            style: headingStyle.copyWith(fontSize: 21),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: cardEdge, width: 1.4),
+                ),
+                child: Text(
+                  '($preview) × $times',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                    color: Pond.darkGreen,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  IconButton.outlined(
+                    onPressed: times > 2 ? () => setLocal(() => times--) : null,
+                    icon: const Icon(Icons.remove_rounded),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    child: Text(
+                      '× $times',
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                        color: Pond.darkGreen,
+                      ),
+                    ),
+                  ),
+                  IconButton.outlined(
+                    onPressed: times < 36 ? () => setLocal(() => times++) : null,
+                    icon: const Icon(Icons.add_rounded),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              style: TextButton.styleFrom(foregroundColor: Pond.darkGreen),
+              child: const Text(
+                'Cancel',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(times),
+              style: FilledButton.styleFrom(
+                backgroundColor: Pond.darkGreen,
+                foregroundColor: Pond.beige,
+                shape: const StadiumBorder(),
+              ),
+              child: const Text(
+                'Apply',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    _change(() {
+      final gid = _newId();
+      round.groups[gid] = RepeatGroup(id: gid, repeatCount: chosen);
+      for (final b in loose) {
+        b.groupId = gid;
+      }
+    });
+  }
+
+  Widget _keypad(RoundCheck check, bool ukTerms) {
     final round = _activeRound!;
-    final plan = _repeatPlan();
-    final sc = _type('sc');
-    final left = check.state == RoundState.short ? check.difference : 0;
     return StitchKeypad(
       check: check,
       roundIsEmpty: round.blocks.isEmpty,
+      useUkTerms: ukTerms,
       types: _types,
       shortcuts: round.blocks.isEmpty ? _shortcuts() : const [],
-      repeatTimes: plan?.times,
-      fillLabel: left > 0 && sc != null ? 'Fill with $left sc' : null,
       onStitch: _tapStitch,
       onStitchHold: _askHowMany,
       onRemoveLast: _removeLast,
-      onRepeat: _repeatToEnd,
-      onFill: () {
-        if (sc != null) _tapStitch(sc, left);
-      },
-      onNextRound: _nextRound,
+      onRepeat: _openRepeatControl,
       onType: () => _typeRound(_active),
+    );
+  }
+}
+
+class _HeaderTab extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _HeaderTab({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 7),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? Pond.beige : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
+              color: selected
+                  ? Pond.darkGreen
+                  : Pond.beige.withValues(alpha: 0.78),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MaterialStatRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color valueColor;
+
+  const _MaterialStatRow({
+    required this.label,
+    required this.value,
+    this.valueColor = Pond.teal,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: Pond.darkGreen,
+              ),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w900,
+              color: valueColor,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -48,7 +48,8 @@ void main() {
       ],
     );
     expect(findText('Pattern Library'), findsOneWidget);
-    expect(findText('Bee body'), findsOneWidget);
+    // Appears in both the Resume banner and the All library grid.
+    expect(findText('Bee body'), findsNWidgets(2));
     expect(findText('Worsted · 3.5 mm hook'), findsOneWidget);
     expect(findText('3 Dec'), findsOneWidget);
     expect(findText('Frog hat'), findsOneWidget);

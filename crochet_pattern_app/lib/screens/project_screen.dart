@@ -17,6 +17,7 @@ class ProjectScreen extends StatefulWidget {
   final List<PatternSummary> allPatterns;
   final ProjectState projectState;
   final Future<List<PatternSummary>> Function()? loadPatterns;
+  final bool isSample;
 
   const ProjectScreen({
     super.key,
@@ -24,6 +25,7 @@ class ProjectScreen extends StatefulWidget {
     required this.allPatterns,
     required this.projectState,
     this.loadPatterns,
+    this.isSample = false,
   });
 
   @override
@@ -35,6 +37,13 @@ class _ProjectScreenState extends State<ProjectScreen> {
   late List<PatternSummary> _allPatterns = widget.allPatterns;
   late ProjectState _state = widget.projectState;
 
+  AmigurumiProject get _currentProject {
+    for (final p in _state.projects) {
+      if (p.id == widget.project.id) return p;
+    }
+    return widget.project;
+  }
+
   List<PatternSummary> get _pieces => _allPatterns
       .where((p) => _state.projectIdFor(p.id) == widget.project.id)
       .toList();
@@ -42,21 +51,58 @@ class _ProjectScreenState extends State<ProjectScreen> {
   List<PatternSummary> get _unassigned =>
       _allPatterns.where((p) => _state.projectIdFor(p.id) == null).toList();
 
+  ProjectState _mergeSampleState(ProjectState loaded, List<PatternSummary> list) {
+    if (!widget.isSample) return loaded;
+    final mergedProjects = <AmigurumiProject>[
+      ...loaded.projects,
+      if (!loaded.projects.any((p) => p.id == widget.project.id))
+        widget.project,
+    ];
+    final mergedAssignments = <String, String>{
+      ...loaded.assignments,
+      for (final p in list) p.id: widget.project.id,
+    };
+    return ProjectState(
+      projects: mergedProjects,
+      assignments: mergedAssignments,
+      categories: loaded.categories,
+      itemCategories: loaded.itemCategories,
+      categoryColors: loaded.categoryColors,
+      pinnedIds: loaded.pinnedIds,
+    );
+  }
+
   Future<void> _reload() async {
     final load = widget.loadPatterns ?? PatternRepository().listPatterns;
     try {
       final list = await load();
-      final nextState = await _store.load();
+      final nextState = _mergeSampleState(await _store.load(), list);
       if (!mounted) return;
       setState(() {
         _allPatterns = list;
         _state = nextState;
       });
     } catch (_) {
-      final nextState = await _store.load();
+      final nextState = _mergeSampleState(await _store.load(), _allPatterns);
       if (!mounted) return;
       setState(() => _state = nextState);
     }
+  }
+
+  Future<void> _togglePin() async {
+    final next = await _store.togglePin(_currentProject.id);
+    if (!mounted) return;
+    setState(() => _state = _mergeSampleState(next, _allPatterns));
+  }
+
+  Future<void> _editProject() async {
+    final next = await editProjectDialog(
+      context,
+      project: _currentProject,
+      state: _state,
+    );
+    if (next == null || !mounted) return;
+    setState(() => _state = _mergeSampleState(next, _allPatterns));
   }
 
   Future<void> _openPiece(PatternSummary pattern) async {
@@ -81,7 +127,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (_) => _AddPieceSheet(
-        projectName: widget.project.name,
+        projectName: _currentProject.name,
         unassigned: unassigned,
       ),
     );
@@ -89,14 +135,27 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
     if (choice.createNew) {
       final beforeIds = {for (final p in _allPatterns) p.id};
-      await startNewPattern(context);
+      final pieces = _pieces;
+      final defaultHook =
+          _currentProject.hookSizeMm ??
+          (pieces.isNotEmpty ? pieces.first.hookSizeMm : null);
+      final defaultYarn =
+          _currentProject.yarnWeightCategory ??
+          (pieces.isNotEmpty ? pieces.first.yarnWeightCategory : null);
+      await startNewPattern(
+        context,
+        initialHookMm: defaultHook,
+        initialYarnWeight: defaultYarn,
+      );
       if (!mounted) return;
       await _reload();
       // Auto-assign any newly saved pattern to this project.
       for (final p in _allPatterns) {
         if (!beforeIds.contains(p.id)) {
           final next = await _store.assignPattern(p.id, widget.project.id);
-          if (mounted) setState(() => _state = next);
+          if (mounted) {
+            setState(() => _state = _mergeSampleState(next, _allPatterns));
+          }
         }
       }
       return;
@@ -124,7 +183,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
         title: Text(
-          'Delete "${widget.project.name}"?',
+          'Delete "${_currentProject.name}"?',
           style: headingStyle.copyWith(fontSize: 20),
         ),
         content: Text(
@@ -165,11 +224,16 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final project = _currentProject;
     final pieces = _pieces;
     final first = pieces.isNotEmpty ? pieces.first : null;
-    final subtitle = first == null
+    final hook = project.hookSizeMm ?? first?.hookSizeMm;
+    final yarn = project.yarnWeightCategory ?? first?.yarnWeightCategory;
+    final subtitle = (hook == null && yarn == null)
         ? 'No pieces added yet'
-        : '${yarnLabel(first.yarnWeightCategory)} · ${hookLabel(first.hookSizeMm)}';
+        : '${yarnLabel(yarn)} · ${hookLabel(hook)}';
+    final category = _state.categoryFor(project.id);
+    final pinned = _state.isPinned(project.id);
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -194,13 +258,35 @@ class _ProjectScreenState extends State<ProjectScreen> {
                         ),
                         const Spacer(),
                         IconButton(
-                          tooltip: 'Delete project',
+                          tooltip: pinned ? 'Unpin project' : 'Pin project',
                           icon: Icon(
-                            Icons.delete_outline_rounded,
-                            color: Pond.darkGreen.withValues(alpha: 0.65),
+                            pinned
+                                ? Icons.push_pin_rounded
+                                : Icons.push_pin_outlined,
+                            color: pinned
+                                ? Pond.darkGreen
+                                : Pond.darkGreen.withValues(alpha: 0.65),
                           ),
-                          onPressed: _deleteProject,
+                          onPressed: _togglePin,
                         ),
+                        if (!widget.isSample) ...[
+                          IconButton(
+                            tooltip: 'Edit project',
+                            icon: Icon(
+                              Icons.edit_outlined,
+                              color: Pond.darkGreen.withValues(alpha: 0.72),
+                            ),
+                            onPressed: _editProject,
+                          ),
+                          IconButton(
+                            tooltip: 'Delete project',
+                            icon: Icon(
+                              Icons.delete_outline_rounded,
+                              color: Pond.darkGreen.withValues(alpha: 0.65),
+                            ),
+                            onPressed: _deleteProject,
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -222,29 +308,59 @@ class _ProjectScreenState extends State<ProjectScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.78),
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                child: Text(
-                                  pieces.length == 1
-                                      ? 'Project · 1 piece'
-                                      : 'Project · ${pieces.length} pieces',
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: Pond.darkGreen,
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.78,
+                                      ),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      pieces.length == 1
+                                          ? 'Project · 1 piece'
+                                          : 'Project · ${pieces.length} pieces',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Pond.darkGreen,
+                                      ),
+                                    ),
                                   ),
-                                ),
+                                  if (category.isNotEmpty)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Pond.darkGreen,
+                                        borderRadius: BorderRadius.circular(
+                                          999,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        category,
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: Pond.beige,
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                               const SizedBox(height: 10),
                               Text(
-                                widget.project.name,
+                                project.name,
                                 style: headingStyle.copyWith(fontSize: 26),
                               ),
                               const SizedBox(height: 4),
@@ -412,7 +528,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
                           child: FilledButton.icon(
                             onPressed: _addPiece,
                             icon: const Icon(Icons.add_rounded, size: 20),
-                            label: Text('Add piece to ${widget.project.name}'),
+                            label: Text('Add piece to ${project.name}'),
                             style: FilledButton.styleFrom(
                               backgroundColor: Pond.darkGreen,
                               foregroundColor: Pond.beige,

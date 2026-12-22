@@ -36,7 +36,9 @@ Future<void> typeRound(WidgetTester tester, String text) async {
 }
 
 Future<void> nextRound(WidgetTester tester) async {
-  await tester.tap(find.text('Next round'));
+  await tester.ensureVisible(find.text('Add round'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Add round'));
   await tester.pumpAndSettle();
 }
 
@@ -71,7 +73,7 @@ void main() {
     await tester.tap(find.text('Use this round'));
     await tester.pumpAndSettle();
     expect(find.text('(2 sc, inc) × 6'), findsOneWidget);
-    expect(find.text('All 18 stitches worked'), findsOneWidget);
+    expect(find.text('(24)'), findsOneWidget);
   });
 
   testWidgets('a round with too many stitches explains why and offers a fix', (
@@ -106,22 +108,32 @@ void main() {
     await tester.pumpAndSettle();
     // Editing round 4 leaves rounds 5–6 to fold instead.
     expect(find.text('2 rounds the same · tap to edit'), findsOneWidget);
-    expect(find.text('Round 4'), findsOneWidget);
+    expect(find.text('R4'), findsOneWidget);
   });
 
-  testWidgets('Check takes you to a broken round instead of the report', (
+  testWidgets('Materials tab catches broken rounds and jumps back to fix', (
     tester,
   ) async {
     await openSample(tester);
     await nextRound(tester);
     await typeRound(tester, '10 sc');
-    // Still filling round 4 in: no warning yet.
-    expect(find.text('Check'), findsOneWidget);
-    // Moving on leaves it short, so now Check warns.
     await nextRound(tester);
-    await tester.tap(find.text('Check ⚠'));
+
+    await tester.tap(find.text('Materials'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Round 4 needs fixing first'), findsOneWidget);
-    expect(find.text('Pattern Report'), findsNothing);
+    expect(find.text('Round 4 needs fixing first'), findsOneWidget);
+    await tester.tap(find.text('Go to Round 4'));
+    await tester.pumpAndSettle();
+    expect(find.text('10 sc'), findsOneWidget);
+  });
+
+  testWidgets('3D tab shows interactive stitch-by-stitch preview', (
+    tester,
+  ) async {
+    await openSample(tester);
+    await tester.tap(find.text('3D'));
+    await tester.pumpAndSettle();
+    expect(find.text('Highlight round'), findsOneWidget);
+    expect(find.text('Reset'), findsOneWidget);
   });
 }

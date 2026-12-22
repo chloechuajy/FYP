@@ -1,9 +1,11 @@
-// One round in the builder list, and a folded run of identical rounds.
+// Clean text-based crochet rounds for the Step Builder (no confusing bubbles,
+// no side bars) + folded runs of identical rounds.
 
 import 'package:flutter/material.dart';
 
 import '../../builder/round_check.dart';
 import '../../builder/round_text.dart';
+import '../../data/app_settings.dart';
 import '../../models/pattern_models.dart';
 import '../../theme.dart';
 
@@ -12,6 +14,15 @@ class RoundFix {
   final String label;
   final VoidCallback onTap;
   const RoundFix(this.label, this.onTap);
+}
+
+String _applyUkTerms(String text, bool uk) {
+  if (!uk) return text;
+  return text
+      .replaceAll(RegExp(r'\btr\b'), 'dtr')
+      .replaceAll(RegExp(r'\bdc\b'), 'tr')
+      .replaceAll(RegExp(r'\bhdc\b'), 'htr')
+      .replaceAll(RegExp(r'\bsc\b'), 'dc');
 }
 
 class RoundRow extends StatelessWidget {
@@ -38,269 +49,200 @@ class RoundRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
     final note = check.note(active: isActive);
     final problem = check.isProblem(active: isActive);
+    final uk = AppSettings.useUkTerms.value;
 
-    return _RowShell(
-      number: '${round.roundNumber}',
-      numberColor: problem ? scheme.error : AppColors.moss,
-      highlighted: isActive,
-      onTap: onSelect,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    final body = round.blocks.isEmpty
+        ? (isFirst ? 'Magic ring — tap stitches below' : 'Tap stitches below…')
+        : _applyUkTerms(
+            isFirst ? '${writtenRound(round)} in MR' : writtenRound(round),
+            uk,
+          );
+
+    return Material(
+      color: isActive
+          ? Pond.teal.withValues(alpha: 0.08)
+          : Colors.transparent,
+      child: InkWell(
+        onTap: onSelect,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 11, 6, 11),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: round.blocks.isEmpty && !isFirst
-                    ? Text('Empty', style: text.bodyLarge?.copyWith(color: scheme.onSurfaceVariant))
-                    : Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          if (isFirst) const _MagicRingChip(),
-                          for (final piece in piecesOf(round))
-                            _PieceChip(label: pieceText(round, piece), piece: piece, onTap: () => onEditPiece(piece)),
-                        ],
+              Row(
+                children: [
+                  SizedBox(
+                    width: 30,
+                    child: Text(
+                      'R${round.roundNumber}',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: isActive ? FontWeight.w900 : FontWeight.w800,
+                        color: problem
+                            ? AppColors.rose
+                            : isActive
+                                ? Pond.teal
+                                : Pond.darkGreen.withValues(alpha: 0.45),
                       ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      body,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        fontWeight:
+                            isActive ? FontWeight.w900 : FontWeight.w700,
+                        color: round.blocks.isEmpty
+                            ? Pond.darkGreen.withValues(alpha: 0.4)
+                            : Pond.darkGreen,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '(${check.made})',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: problem
+                          ? AppColors.rose
+                          : isActive
+                              ? Pond.teal
+                              : Pond.darkGreen.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Round options',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      Icons.more_horiz_rounded,
+                      size: 19,
+                      color: Pond.darkGreen.withValues(alpha: 0.4),
+                    ),
+                    onPressed: onOptions,
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
-              CountLabel(previous: check.previous, made: check.made, problem: problem),
-              IconButton(tooltip: 'Round options', icon: const Icon(Icons.more_horiz), onPressed: onOptions),
+              if (note != null && problem)
+                Padding(
+                  padding: const EdgeInsets.only(left: 36, top: 4, right: 10),
+                  child: Text(
+                    note,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.rose,
+                      fontWeight: FontWeight.w700,
+                      height: 1.35,
+                    ),
+                  ),
+                ),
+              if (fix != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 36, top: 6, right: 10),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        backgroundColor: AppColors.roseSoft,
+                        foregroundColor: AppColors.rose,
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: fix!.onTap,
+                      icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+                      label: Text(
+                        fix!.label,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
-          if (note != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8, right: 12),
-              child: Text(
-                note,
-                style: text.bodySmall?.copyWith(
-                  color: problem ? scheme.error : scheme.onSurfaceVariant,
-                  fontWeight: problem ? FontWeight.w600 : FontWeight.w400,
-                  height: 1.35,
-                ),
-              ),
-            ),
-          if (fix != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 6, right: 12),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: scheme.errorContainer,
-                    foregroundColor: scheme.onErrorContainer,
-                  ),
-                  onPressed: fix!.onTap,
-                  icon: const Icon(Icons.auto_fix_high, size: 18),
-                  label: Text(fix!.label),
-                ),
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }
 }
 
-/// Several identical, correct rounds shown as one row: "Rounds 5–9 · 30 sc".
+/// Several identical, correct rounds shown as one clean text row.
 /// Tapping opens the first of them for editing.
 class FoldedRunRow extends StatelessWidget {
   final PatternRound first;
   final PatternRound last;
   final VoidCallback onTap;
 
-  const FoldedRunRow({super.key, required this.first, required this.last, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final text = Theme.of(context).textTheme;
-    final count = last.roundNumber - first.roundNumber + 1;
-    return _RowShell(
-      number: '${first.roundNumber}–${last.roundNumber}',
-      numberColor: AppColors.moss,
-      highlighted: false,
-      stacked: true,
-      onTap: onTap,
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(writtenRound(first), style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 2),
-                Text(
-                  '$count rounds the same · tap to edit',
-                  style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
-          CountLabel(previous: null, made: first.stitchCount, problem: false),
-          const SizedBox(width: 12),
-        ],
-      ),
-    );
-  }
-}
-
-/// "12 → 18" (stitches before → stitches made), or just "6" for round 1.
-class CountLabel extends StatelessWidget {
-  final int? previous;
-  final int made;
-  final bool problem;
-  const CountLabel({super.key, required this.previous, required this.made, required this.problem});
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Text.rich(
-          TextSpan(
-            children: [
-              if (previous != null)
-                TextSpan(
-                  text: '$previous → ',
-                  style: TextStyle(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w500),
-                ),
-              TextSpan(
-                text: '$made',
-                style: TextStyle(color: problem ? scheme.error : AppColors.ink, fontWeight: FontWeight.w800),
-              ),
-            ],
-          ),
-          style: const TextStyle(fontSize: 17),
-        ),
-        Text('stitches', style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
-      ],
-    );
-  }
-}
-
-class _RowShell extends StatelessWidget {
-  final String number;
-  final Color numberColor;
-  final bool highlighted;
-  final bool stacked;
-  final VoidCallback onTap;
-  final Widget child;
-
-  const _RowShell({
-    required this.number,
-    required this.numberColor,
-    required this.highlighted,
+  const FoldedRunRow({
+    super.key,
+    required this.first,
+    required this.last,
     required this.onTap,
-    required this.child,
-    this.stacked = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final wide = number.length > 2;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 34,
-            height: wide ? 46 : 34,
-            margin: const EdgeInsets.only(top: 12, right: 10),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(color: numberColor, borderRadius: BorderRadius.circular(17)),
-            child: Text(
-              wide ? number.replaceFirst('–', '\n') : number,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: wide ? 11 : 14, height: 1.1),
-            ),
-          ),
-          Expanded(
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: highlighted ? AppColors.moss : scheme.outlineVariant,
-                  width: highlighted ? 2 : 1,
-                ),
-                // Folded runs get a second edge peeking out below, like a stack.
-                boxShadow: stacked ? [BoxShadow(color: scheme.outlineVariant, offset: const Offset(0, 3))] : null,
-              ),
-              child: Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: onTap,
-                  child: Padding(padding: const EdgeInsets.fromLTRB(12, 10, 0, 10), child: child),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Round 1 always starts in a magic ring (the only start in scope).
-class _MagicRingChip extends StatelessWidget {
-  const _MagicRingChip();
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-    decoration: BoxDecoration(
-      border: Border.all(color: AppColors.moss),
-      borderRadius: BorderRadius.circular(8),
-    ),
-    child: const Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(Icons.radio_button_unchecked, size: 16, color: AppColors.moss),
-        SizedBox(width: 6),
-        Flexible(
-          child: Text(
-            'Magic ring',
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontWeight: FontWeight.w600, color: AppColors.moss),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-class _PieceChip extends StatelessWidget {
-  final String label;
-  final RoundPiece piece;
-  final VoidCallback onTap;
-  const _PieceChip({required this.label, required this.piece, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final first = piece.blocks.first.stitchType;
-    final colors = piece.isRepeat
-        ? (background: AppColors.lilacSoft, foreground: AppColors.lilac)
-        : stitchColors(first.consumes, first.produces);
+    final count = last.roundNumber - first.roundNumber + 1;
+    final uk = AppSettings.useUkTerms.value;
     return Material(
-      color: colors.background,
-      borderRadius: BorderRadius.circular(8),
+      color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(8),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-          child: Text(
-            label,
-            style: TextStyle(fontWeight: FontWeight.w700, color: colors.foreground, fontSize: 15),
+          padding: const EdgeInsets.fromLTRB(16, 11, 16, 11),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 44,
+                child: Text(
+                  'R${first.roundNumber}–${last.roundNumber}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: Pond.darkGreen.withValues(alpha: 0.48),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _applyUkTerms(writtenRound(first), uk),
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: Pond.darkGreen,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      '$count rounds the same · tap to edit',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Pond.darkGreen.withValues(alpha: 0.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                '(${first.stitchCount})',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w800,
+                  color: Pond.darkGreen.withValues(alpha: 0.45),
+                ),
+              ),
+            ],
           ),
         ),
       ),
